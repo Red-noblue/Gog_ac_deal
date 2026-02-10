@@ -1,5 +1,7 @@
 # Gemini Public Links Tools (Personal Accounts)
 
+[中文 README](./README.md)
+
 Batch-create Gemini "public links" for many existing chats, export `chat title + public link` from `/sharing`, and import them into a local searchable library (SQLite / desktop app) so you can quickly find & reuse chats across multiple personal accounts.
 
 Important: the `/sharing` page states that a public link is available only as long as the associated chat remains saved in your Gemini Apps Activity. If any part of a chat is deleted, its public link is also deleted. Treat links as "long-lived", not guaranteed permanent.
@@ -59,6 +61,22 @@ Chinese beginner docs: `docs/work/使用文档/小白教程/Gemini 批量分享�
 
 - Current: mostly usable (bulk export/import + local search/management + multi-library), still improving UX and stability.
 - Note: the maintainer is busy recently, so updates may be irregular. Issues with clear reproduction steps/logs are highly appreciated.
+
+## Screenshots
+
+### Desktop app (Search)
+
+![](docs/readme/images/app搜索首页截图.png)
+
+### Desktop app (Viewer / Body fetch)
+
+![](docs/readme/images/app阅读器-正文抓取效果.png)
+
+### Userscripts panel (Gemini /app)
+
+![](docs/readme/images/gemini批量分析脚本在浏览器的面板截图.png)
+
+![](docs/readme/images/gemini批量导入脚本在浏览器的面板截图.png)
 
 ## Prerequisites
 
@@ -125,7 +143,7 @@ The `/sharing` export contains (at least):
 
 This repo maintains two full README files:
 
+- `README.md` (Chinese)
 - `README.en.md` (English)
-- `README.zh.md` (Chinese)
 
 When you change behavior, UI text, file paths, commands, or add/remove features, update both files in the same PR/commit so they stay in sync.
