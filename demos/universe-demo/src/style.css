@@ -1,0 +1,139 @@
+/* Universe demo styles (V1). */
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  background: #05050a;
+  overflow: hidden;
+}
+
+/* Ensure the canvas CSS size matches the viewport even on high-DPR screens.
+   The renderer uses pixelRatio to set the drawing buffer size; without this,
+   the canvas element's intrinsic size can overflow the viewport and the scene
+   appears offset/cropped. */
+#app canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hud {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 10;
+  color: rgba(255, 255, 255, 0.88);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  user-select: none;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.hud strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.hud .muted {
+  opacity: 0.8;
+}
+
+.muted {
+  opacity: 0.78;
+}
+
+.hud .kbd {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.panel {
+  position: fixed;
+  right: 12px;
+  top: 12px;
+  z-index: 20;
+  width: 300px;
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 10px 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 10, 16, 0.78);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.9);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  pointer-events: auto;
+}
+
+.panel-title {
+  color: #ffffff;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.panel-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.panel input,
+.panel select {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.92);
+  border-radius: 8px;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.panel input:focus,
+.panel select:focus {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.panel-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.panel-hint {
+  margin-top: 8px;
+}

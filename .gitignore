@@ -1,0 +1,35 @@
+data/
+*.sqlite3
+*.sqlite
+gemini-public-links.*.json
+gemini-public-links.*.csv
+
+# Dependencies / build outputs
+**/node_modules/
+**/dist/
+**/target/
+.DS_Store
+
+# Private / admin-side apps (do NOT publish in the open-source repo)
+apps/admin/
+apps/backend/
+apps/site/
+scripts/ops/
+docs/projects/admin/
+docs/temp/
+docs/work/使用文档/小白教程/管理员使用教程/
+docs/work/使用文档/付费授权/
+docs/work/堆栈/待办列表/0205-1-管理员测试/
+
+# Local secrets (do NOT commit)
+secrets/ai.secrets.local.json
+secrets/*.local.json
+0ys-files/temp/密钥.md
+
+# Cloudflare Workers local dev secrets/state
+apps/backend/.dev.vars
+apps/backend/.wrangler/
+
+# Local files (personal / temp; may contain secrets/tokens; keep out of VCS)
+0ys-files/
+references/

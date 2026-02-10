@@ -1,0 +1,53 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+# `tauri dev` 会执行 `cargo run`。本工程有多个二进制（desktop + backend_smoke），
+# 不指定会导致 cargo 询问/报错，因此这里显式指定默认运行的主程序。
+default-run = "desktop"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
+csv = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting", "local-offset"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "socks"] }
+flate2 = "1"
+tar = "0.4"
+zip = "2"
+sha2 = "0.10"
+hex = "0.4"
+hmac = "0.12"
+regex = "1"
+sysinfo = "0.30"
+rapidfuzz = "0.5.0"
+symspell = "0.4.5"
+tantivy = { version = "0.25.0", optional = true }
+tantivy-jieba = { version = "0.18.0", optional = true }
+lindera-tantivy = { version = "2.0.0", optional = true, features = ["embed-cc-cedict"] }
+lindera = { version = "2.0.1", optional = true }
+fastembed = { version = "5.8.1", optional = true, default-features = false, features = ["ort-download-binaries", "hf-hub-native-tls"] }
+
+[features]
+# 默认不引入重型搜索引擎依赖；仅用于 Spike/实验时显式开启。
+tantivy = ["dep:tantivy", "dep:tantivy-jieba"]
+tantivy_lindera = ["tantivy", "dep:lindera-tantivy", "dep:lindera"]
+fastembed = ["dep:fastembed"]

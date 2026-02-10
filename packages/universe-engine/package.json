@@ -1,0 +1,14 @@
+{
+  "name": "universe-engine",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.182.0",
+    "typescript": "~5.8.3"
+  }
+}
+
