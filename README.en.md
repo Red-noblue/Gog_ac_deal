@@ -4,6 +4,35 @@ Batch-create Gemini "public links" for many existing chats, export `chat title +
 
 Important: the `/sharing` page states that a public link is available only as long as the associated chat remains saved in your Gemini Apps Activity. If any part of a chat is deleted, its public link is also deleted. Treat links as "long-lived", not guaranteed permanent.
 
+## You Might Be Searching For
+
+- Gemini chat export / conversation export / chat history backup
+- Bulk "Share conversation" automation / export public share links
+- Gemini `/sharing` export JSON / export CSV / public links export
+- Tampermonkey userscript / browser automation
+- Turn Gemini chats into a local knowledge base (PKM): searchable, taggable, reusable
+- Local retrieval: SQLite FTS5 / BM25 / fuzzy search (typo tolerance) / semantic search (vector search)
+
+## Keywords / Synonyms (for search engines)
+
+Gemini / Google Gemini / Google Bard (old name) / public share link / share conversation / `/share` / `/sharing` / export public links / chat export / conversation export / PKM / second brain / local knowledge base / SQLite / FTS5 / BM25 / fuzzy search / semantic search / vector search / Qdrant / Tauri / Tampermonkey
+
+## Use Cases
+
+- Multiple accounts: export/link all your chats and search them in one place.
+- Long-term reuse: keep a searchable library with tags/notes/favorites (and optional short digests).
+- Fast recall: you only remember a vague concept or a misspelled keyword.
+- Cross-device: export JSON/CSV and import the same library on another computer.
+
+## Core Features (implemented)
+
+- Bulk create/export: generate share links from Gemini UI and export from `/sharing` as JSON/CSV.
+- Local library: import into SQLite (multiple libraries supported), incremental updates + dedup.
+- Retrieval: keyword search (FTS5/BM25) + fuzzy rerank + synonyms + optional semantic search.
+- Management: tags/notes/favorites, bulk open, bulk export for sharing across devices.
+
+> Note: this open-source repo focuses on the user-side workflow (userscripts + local library + desktop app). Admin/backend/payment parts are not included.
+
 ## What’s In This Repo
 
 1) Browser automation (Tampermonkey userscript)
@@ -24,7 +53,7 @@ Important: the `/sharing` page states that a public link is available only as lo
   - Search with SQLite FTS5 (title/notes/tags), edit notes/tags, mark favorites.
   - Manage multiple libraries (one library = one SQLite file), optional cross-library search.
 
-Chinese beginner docs: `docs/work/使用文档/小白教程/README.md`
+Chinese beginner docs: `docs/work/使用文档/小白教程/Gemini 批量分享链接/README.md`
 
 ## Prerequisites
 
@@ -68,7 +97,7 @@ Then import your JSON/CSV in the app UI and search locally.
 
 ## Docs
 
-- Beginner guide (Chinese): `docs/work/使用文档/小白教程/README.md`
+- Beginner guide (Chinese): `docs/work/使用文档/小白教程/Gemini 批量分享链接/README.md`
 - Engineering/tech notes (Chinese): `docs/work/使用文档/调研技术/README.md`
 
 ## Export File Format

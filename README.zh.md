@@ -4,6 +4,35 @@
 
 重要说明：Gemini 的 `/sharing` 页面写明：公开链接仅在该对话仍保留在 Gemini Apps Activity 中时可用；若对话任意部分被删除，对应公开链接也会失效。因此请把它理解为“长期可用”，但不保证永久。
 
+## 你可能在找（常见搜索词）
+
+- Gemini 对话导出 / Gemini 聊天记录导出 / Gemini 对话备份
+- Gemini 分享链接批量生成 / Share conversation 批量点击
+- Gemini `/sharing` 导出 JSON / 导出 CSV / public links export
+- Tampermonkey 脚本 / Userscript 自动化
+- 把 Gemini 对话做成“本地知识库”：可检索、可打标签、可收藏、可跨账号复用
+- 本地检索：SQLite FTS5 / BM25 / 模糊搜索（拼写容错）/ 语义检索（向量检索）
+
+## 关键词 / 同义词（便于搜索引擎收录）
+
+Gemini / Google Gemini / Google Bard（旧称） / public share link / share conversation / 分享对话 / 公开分享链接 / `/share` / `/sharing` / export public links / chat export / conversation export / chat history backup / PKM / second brain / 本地知识库 / SQLite / FTS5 / BM25 / fuzzy search / semantic search / vector search / Qdrant / Tauri / Tampermonkey
+
+## 适用场景
+
+- 多账号：你有多个 Gemini 账号，需要把“过去的对话链接”统一导出、统一检索。
+- 长期沉淀：把过去的对话做成可持续复用的资料库（标题/标签/备注/收藏/摘要）。
+- 快速找回：只记得一两个词、甚至拼错/打错，也能快速找回对应对话链接。
+- 跨设备：在不同电脑上导入同一份导出 JSON/CSV，快速恢复你的“链接库”。
+
+## 核心能力（当前已实现）
+
+- 批量生成/导出：在 Gemini 页面批量生成 share 链接，并从 `/sharing` 导出 JSON/CSV。
+- 本地库：将导出文件导入本地 SQLite（可多库管理，一个库=一个文件），支持增量更新与去重。
+- 检索增强：关键词检索（FTS5/BM25）+ 拼写容错（fuzzy）+ 同义词扩展 + 语义检索（可选）。
+- 日常管理：标签/备注/收藏/批量打开/批量导出（便于跨设备/分发给自己）。
+
+> 说明：本仓库开源部分聚焦“用户侧链路”（脚本 + 本地库 + 桌面端检索/管理）。涉及后台/管理员/支付的内容不在开源范围内（已在仓库忽略）。
+
 ## 仓库包含什么
 
 1）浏览器端自动化（Tampermonkey 用户脚本）
@@ -24,7 +53,7 @@
   - 使用 SQLite FTS5 做本地全文检索（title/notes/tags），支持备注/标签/收藏。
   - 支持多库管理（一个库=一个 SQLite 文件），可选跨库检索。
 
-小白教程（中文）：`docs/work/使用文档/小白教程/README.md`
+小白教程（中文）：`docs/work/使用文档/小白教程/Gemini 批量分享链接/README.md`
 技术调研/工程化笔记（中文）：`docs/work/使用文档/调研技术/README.md`
 
 ## 环境依赖
