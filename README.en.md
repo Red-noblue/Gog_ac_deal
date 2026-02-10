@@ -55,6 +55,11 @@ Gemini / Google Gemini / Google Bard (old name) / public share link / share conv
 
 Chinese beginner docs: `docs/work/使用文档/小白教程/Gemini 批量分享链接/README.md`
 
+## Development Status
+
+- Current: mostly usable (bulk export/import + local search/management + multi-library), still improving UX and stability.
+- Note: the maintainer is busy recently, so updates may be irregular. Issues with clear reproduction steps/logs are highly appreciated.
+
 ## Prerequisites
 
 - Browser automation: a Chromium browser (Chrome/Edge) + Tampermonkey

@@ -7,5 +7,9 @@
 This repo helps you **export Gemini public share links in bulk** (via Tampermonkey userscripts) and **search/manage them locally** with a cross‑platform desktop app (Tauri + SQLite): tags, notes, favorites, fast keyword/fuzzy/semantic retrieval.
 
 完整文档：
-- 中文：`README.zh.md`
-- English: `README.en.md`
+- 中文：./README.zh.md
+- English: ./README.en.md
+
+开发进度（2026-02）
+- 当前状态：已基本可用（批量导出/导入/本地检索/批量操作已打通），仍在持续优化体验与稳定性。
+- 说明：开发者目前比较忙，更新节奏可能不稳定；但欢迎提 Issue/反馈复现信息，我们会优先修复影响流程的 bug。

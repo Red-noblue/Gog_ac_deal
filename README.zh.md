@@ -56,6 +56,11 @@ Gemini / Google Gemini / Google Bard（旧称） / public share link / share con
 小白教程（中文）：`docs/work/使用文档/小白教程/Gemini 批量分享链接/README.md`
 技术调研/工程化笔记（中文）：`docs/work/使用文档/调研技术/README.md`
 
+## 开发进度
+
+- 当前状态：已基本可用（脚本批量导出 + JSON/CSV 导入 + 本地检索/管理 + 多库），仍在持续优化 UI/稳定性。
+- 说明：开发者近期比较忙，更新节奏可能不稳定；但如果你遇到影响主流程的问题，欢迎提 Issue 并附上截图/日志，通常会优先处理。
+
 ## 环境依赖
 
 - 浏览器端自动化：Chrome/Edge 等浏览器 + Tampermonkey

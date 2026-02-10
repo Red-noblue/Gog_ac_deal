@@ -20,6 +20,8 @@ docs/temp/
 docs/work/使用文档/小白教程/管理员使用教程/
 docs/work/使用文档/付费授权/
 docs/work/堆栈/待办列表/0205-1-管理员测试/
+docs/work/堆栈/
+docs/work/网站申请/
 
 # Local secrets (do NOT commit)
 secrets/ai.secrets.local.json
