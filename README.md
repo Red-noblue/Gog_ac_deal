@@ -21,6 +21,10 @@
 
 ![](docs/readme/images/app阅读器-正文抓取效果.png)
 
+### 桌面端（AI 助手：非关键词检索 / 口语化找回）
+
+![](docs/readme/images/appai助手-非关键词检索.png)
+
 ### 浏览器脚本面板（Gemini /app）
 
 ![](docs/readme/images/gemini批量分析脚本在浏览器的面板截图.png)

@@ -72,6 +72,10 @@ Chinese beginner docs: `docs/work/使用文档/小白教程/Gemini 批量分享�
 
 ![](docs/readme/images/app阅读器-正文抓取效果.png)
 
+### Desktop app (AI assistant / non-keyword retrieval)
+
+![](docs/readme/images/appai助手-非关键词检索.png)
+
 ### Userscripts panel (Gemini /app)
 
 ![](docs/readme/images/gemini批量分析脚本在浏览器的面板截图.png)
