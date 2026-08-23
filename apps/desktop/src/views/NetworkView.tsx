@@ -268,7 +268,7 @@ export function NetworkView(props: { embedded?: boolean } = {}) {
   }
 
   return (
-    <div className={embedded ? "app app-embedded license-only" : "app license-only"}>
+    <div className={embedded ? "app app-embedded license-only network-settings-page" : "app license-only network-settings-page"}>
       <header className="topbar">
         <div className="topbar-title">网络 / 代理</div>
         <div className="topbar-search">

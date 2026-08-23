@@ -9,6 +9,7 @@ export type UniversePerformanceConfig = Pick<
   | "galaxies"
   | "clustersPerGalaxy"
   | "galaxySpacing"
+  | "bloomMode"
   | "bloomStrength"
   | "bloomRadius"
   | "bloomThreshold"
@@ -16,13 +17,20 @@ export type UniversePerformanceConfig = Pick<
   | "maxPixelRatio"
   | "hazeResScale"
   | "dustResScale"
+  | "fogPointWeight"
   | "hazeSizeMul"
   | "hazeAlphaMul"
   | "dustSizeMul"
   | "dustAlphaMul"
   | "fogAlphaCutoff"
+  | "fogCompositeMode"
+  | "fogSampleBuckets"
   | "fogUpdateEvery"
   | "fogTemporalBlend"
+  | "coreMaxPointSize"
+  | "coreDistScale"
+  | "fogMaxPointSize"
+  | "fogDistScale"
   | "rebuildDebounceMs"
   | "rebuildChunkMs"
 >;
@@ -35,6 +43,7 @@ export const UNIVERSE_PERF_KEYS = [
   "galaxies",
   "clustersPerGalaxy",
   "galaxySpacing",
+  "bloomMode",
   "bloomStrength",
   "bloomRadius",
   "bloomThreshold",
@@ -42,13 +51,20 @@ export const UNIVERSE_PERF_KEYS = [
   "maxPixelRatio",
   "hazeResScale",
   "dustResScale",
+  "fogPointWeight",
   "hazeSizeMul",
   "hazeAlphaMul",
   "dustSizeMul",
   "dustAlphaMul",
   "fogAlphaCutoff",
+  "fogCompositeMode",
+  "fogSampleBuckets",
   "fogUpdateEvery",
   "fogTemporalBlend",
+  "coreMaxPointSize",
+  "coreDistScale",
+  "fogMaxPointSize",
+  "fogDistScale",
   "rebuildDebounceMs",
   "rebuildChunkMs",
 ] as const satisfies ReadonlyArray<keyof UniversePerformanceConfig>;

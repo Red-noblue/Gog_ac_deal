@@ -27,6 +27,7 @@ export type NebulaStyleMode =
 export type TopicEntropyCurveMode = "linear" | "pow" | "logistic";
 export type UniverseEdgesMode = "none" | "hover" | "topk" | "threshold";
 export type UniverseControlsMode = "orbit" | "trackball" | "trackball_upright";
+export type BloomMode = "unreal" | "cheap";
 export type FogCompositeMode = "add" | "screen" | "premult";
 
 export type UniverseEngineConfig = {
@@ -40,6 +41,7 @@ export type UniverseEngineConfig = {
 
   // Post effects / tone mapping.
   exposure: number;
+  bloomMode: BloomMode;
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
@@ -71,6 +73,10 @@ export type UniverseEngineConfig = {
   // - screen: screen-like (less blowout in highlights)
   // - premult: approximate premultiplied alpha blend (more "fog over background")
   fogCompositeMode: FogCompositeMode;
+  // Optional stochastic subsampling buckets for fog points when temporal mode is enabled.
+  // 1 = off (render all fog points). 2/4/8... = render only ~1/N points per update frame.
+  // Intended as a last-resort GPU fill/vertex saver under heavy pressure (can introduce mild grain).
+  fogSampleBuckets: number;
   // Temporal fog update: when low-res fog pipeline is active, only re-render haze/dust RTs every N frames.
   // 1 = every frame (best quality), 2 = every other frame, etc.
   fogUpdateEvery: number;
@@ -89,6 +95,14 @@ export type UniverseEngineConfig = {
   starAlpha: number;
   starBandMix: number;
   starBandThickness: number;
+
+  // Point sprite sizing (helps zoom/interaction clarity).
+  // "core" applies to stars + emission + conversation nodes.
+  // "fog" applies to haze + dust layers (typically larger/softer).
+  coreMaxPointSize: number; // CSS px
+  coreDistScale: number; // CSS px attenuation scale
+  fogMaxPointSize: number; // CSS px
+  fogDistScale: number; // CSS px attenuation scale
 
   // Topic dispersion mapping (V0: simulated until real data is wired).
   // Entropy in [0,1]: 0 = very focused, 1 = very diffuse.
@@ -169,7 +183,10 @@ const DEFAULT_CONFIG: UniverseEngineConfig = {
   galaxyMode: "split",
   style: "classic",
   exposure: 1.15,
-  bloomStrength: 1.05,
+  // Bloom can look nice in screenshots but it's easy to become "too glowy" and also costs GPU.
+  // Default it to OFF; users can enable via scene presets / UI.
+  bloomMode: "cheap",
+  bloomStrength: 0.0,
   bloomRadius: 0.3,
   bloomThreshold: 0.38,
   bloomDownsample: 0.65,
@@ -183,6 +200,7 @@ const DEFAULT_CONFIG: UniverseEngineConfig = {
   dustAlphaMul: 1.0,
   fogAlphaCutoff: 0.01,
   fogCompositeMode: "add",
+  fogSampleBuckets: 1,
   fogUpdateEvery: 1,
   fogTemporalBlend: 0.0,
   rebuildDebounceMs: 120,
@@ -191,6 +209,10 @@ const DEFAULT_CONFIG: UniverseEngineConfig = {
   starAlpha: 1.0,
   starBandMix: 0.65,
   starBandThickness: 0.18,
+  coreMaxPointSize: 10.0,
+  coreDistScale: 240.0,
+  fogMaxPointSize: 34.0,
+  fogDistScale: 300.0,
   topicEntropyInfluence: 0.0,
   topicEntropyCurve: "pow",
   topicEntropyCurveGamma: 1.3,
@@ -200,6 +222,7 @@ const DEFAULT_CONFIG: UniverseEngineConfig = {
   topicEntropySimCoreGamma: 2.6,
   topicEntropySimFogGamma: 2.6,
   controlsMode: "orbit",
+  // Default to autoRotate ON. Users can toggle via UI and the demo (R).
   autoRotate: true,
   edgesMode: "none",
   edgesTopK: 2,
@@ -218,6 +241,9 @@ function normalizeCfg(base: UniverseEngineConfig, patch: Partial<UniverseEngineC
   const next: UniverseEngineConfig = { ...base, ...patch };
   if (next.controlsMode !== "orbit" && next.controlsMode !== "trackball" && next.controlsMode !== "trackball_upright") {
     next.controlsMode = "orbit";
+  }
+  if (next.bloomMode !== "unreal" && next.bloomMode !== "cheap") {
+    next.bloomMode = "cheap";
   }
   next.points = clamp(Math.floor(next.points), 200, 200_000);
   next.stars = clamp(Math.floor(next.stars), 2_000, 300_000);
@@ -246,6 +272,7 @@ function normalizeCfg(base: UniverseEngineConfig, patch: Partial<UniverseEngineC
   if (next.fogCompositeMode !== "add" && next.fogCompositeMode !== "screen" && next.fogCompositeMode !== "premult") {
     next.fogCompositeMode = "add";
   }
+  next.fogSampleBuckets = clamp(Math.floor(next.fogSampleBuckets), 1, 16);
   next.fogUpdateEvery = clamp(Math.floor(next.fogUpdateEvery), 1, 8);
   next.fogTemporalBlend = clamp(next.fogTemporalBlend, 0.0, 0.95);
   next.rebuildDebounceMs = clamp(Math.floor(next.rebuildDebounceMs), 0, 2000);
@@ -254,6 +281,10 @@ function normalizeCfg(base: UniverseEngineConfig, patch: Partial<UniverseEngineC
   next.starAlpha = clamp(next.starAlpha, 0.05, 2.0);
   next.starBandMix = clamp(next.starBandMix, 0.0, 1.0);
   next.starBandThickness = clamp(next.starBandThickness, 0.02, 0.8);
+  next.coreMaxPointSize = clamp(next.coreMaxPointSize, 2.0, 80.0);
+  next.coreDistScale = clamp(next.coreDistScale, 80.0, 900.0);
+  next.fogMaxPointSize = clamp(next.fogMaxPointSize, 4.0, 160.0);
+  next.fogDistScale = clamp(next.fogDistScale, 80.0, 1600.0);
   next.topicEntropyInfluence = clamp(next.topicEntropyInfluence, 0.0, 1.0);
   next.topicEntropyCurveGamma = clamp(next.topicEntropyCurveGamma, 0.2, 5.0);
   next.topicEntropyCurveLogisticA = clamp(next.topicEntropyCurveLogisticA, 0.5, 20.0);
@@ -281,15 +312,18 @@ function makeSpriteTexture(kind: "emission" | "dust" | "haze" | "star") {
   // Small radial gradient sprite for Points shader.
   const c = document.createElement("canvas");
   // Slightly higher resolution helps when users zoom in (large point sprites look less blurry).
-  c.width = 128;
-  c.height = 128;
+  const N = 256;
+  c.width = N;
+  c.height = N;
   const ctx = c.getContext("2d");
   if (!ctx) throw new Error("canvas 2d unavailable");
-  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  const C = N / 2;
+  const g = ctx.createRadialGradient(C, C, 0, C, C, C);
   if (kind === "star") {
     g.addColorStop(0.0, "rgba(255,255,255,1)");
-    g.addColorStop(0.12, "rgba(255,255,255,0.95)");
-    g.addColorStop(0.35, "rgba(255,255,255,0.15)");
+    // Tighter core -> less "big blob" feeling when zooming in.
+    g.addColorStop(0.08, "rgba(255,255,255,0.78)");
+    g.addColorStop(0.22, "rgba(255,255,255,0.12)");
     g.addColorStop(1.0, "rgba(255,255,255,0)");
   } else if (kind === "haze") {
     g.addColorStop(0.0, "rgba(255,255,255,0.85)");
@@ -303,12 +337,12 @@ function makeSpriteTexture(kind: "emission" | "dust" | "haze" | "star") {
     g.addColorStop(1.0, "rgba(255,255,255,0)");
   } else {
     g.addColorStop(0.0, "rgba(255,255,255,1)");
-    g.addColorStop(0.18, "rgba(255,255,255,0.92)");
-    g.addColorStop(0.55, "rgba(255,255,255,0.20)");
+    g.addColorStop(0.12, "rgba(255,255,255,0.82)");
+    g.addColorStop(0.32, "rgba(255,255,255,0.15)");
     g.addColorStop(1.0, "rgba(255,255,255,0)");
   }
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, N, N);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -493,6 +527,11 @@ class LowResFogCompositePass extends Pass {
   dustW = 0;
   dustH = 0;
   private frameId = 0;
+  // Camera motion tracking: temporal fog is only stable when the camera is stationary.
+  private lastCamPos = new THREE.Vector3();
+  private lastCamQuat = new THREE.Quaternion();
+  private camInit = false;
+  private motionHoldFrames = 0;
 
   private emptyTex: THREE.DataTexture;
   private material: THREE.ShaderMaterial;
@@ -733,13 +772,41 @@ class LowResFogCompositePass extends Pass {
     let hazeTex: THREE.Texture = this.emptyTex;
     let dustTex: THREE.Texture = this.emptyTex;
 
+    // Detect camera motion: temporal accumulation/low-rate updates will leave visible trails when the
+    // camera is moving (especially during drag/zoom). So we disable temporal fog while moving and
+    // force a live update to avoid "拖尾/残影".
+    let movedNow = false;
+    try {
+      const p = (this.camera as any).position as THREE.Vector3 | undefined;
+      const q = (this.camera as any).quaternion as THREE.Quaternion | undefined;
+      if (p && q) {
+        if (!this.camInit) {
+          this.camInit = true;
+          movedNow = true;
+          this.lastCamPos.copy(p);
+          this.lastCamQuat.copy(q);
+        } else {
+          const dp = p.distanceToSquared(this.lastCamPos);
+          const dq = 1.0 - Math.abs(q.dot(this.lastCamQuat));
+          movedNow = dp > 1e-8 || dq > 1e-5;
+          this.lastCamPos.copy(p);
+          this.lastCamQuat.copy(q);
+        }
+      }
+    } catch {
+      // ignore (treat as stationary)
+    }
+    if (movedNow) this.motionHoldFrames = 2;
+    else if (this.motionHoldFrames > 0) this.motionHoldFrames -= 1;
+    const moving = movedNow || this.motionHoldFrames > 0;
+
     const every = Math.max(1, Math.floor(cfg.fogUpdateEvery || 1));
     const blend = clamp(cfg.fogTemporalBlend || 0, 0.0, 0.95);
-    const temporalOn = blend > 1e-4 && every > 1;
+    const temporalOn = !moving && blend > 1e-4 && every > 1;
     const modeChanged = temporalOn !== this.lastTemporalOn || every !== this.lastEvery;
     this.lastTemporalOn = temporalOn;
     this.lastEvery = every;
-    const shouldUpdate = every <= 1 || this.frameId % every === 0;
+    const shouldUpdate = moving || every <= 1 || this.frameId % every === 0;
 
     if (hazeOn) {
       const w = Math.max(2, Math.floor(baseW * cfg.hazeResScale));
@@ -827,6 +894,219 @@ class LowResFogCompositePass extends Pass {
     }
     try {
       this.emptyTex.dispose();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// A lightweight bloom alternative to UnrealBloomPass.
+//
+// Goals:
+// - Cheaper than UnrealBloomPass on some GPUs (fewer internal passes, no multi-mip chain).
+// - Keeps a subtle glow around bright points.
+// - Reuses the same knobs: strength / radius / threshold and bloomDownsample sizing.
+class CheapBloomPass extends Pass {
+  strength = 1.0;
+  radius = 0.3;
+  threshold = 0.38;
+
+  private rtX: THREE.WebGLRenderTarget;
+  private rtY: THREE.WebGLRenderTarget;
+  private blurMat: THREE.ShaderMaterial;
+  private combineMat: THREE.ShaderMaterial;
+  private fsQuad: FullScreenQuad;
+
+  private w = 1;
+  private h = 1;
+
+  constructor(strength = 1.0, radius = 0.3, threshold = 0.38) {
+    super();
+    // We render the final combine into `writeBuffer` and let EffectComposer swap.
+    // This avoids relying on additive blending into `readBuffer` which is fragile
+    // across renderer autoClear/state differences (could present as "bloom=on but no stars").
+    this.needsSwap = true;
+    this.strength = strength;
+    this.radius = radius;
+    this.threshold = threshold;
+
+    const mkRt = (name: string) => {
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      rt.texture.name = name;
+      rt.texture.generateMipmaps = false;
+      rt.texture.minFilter = THREE.LinearFilter;
+      rt.texture.magFilter = THREE.LinearFilter;
+      return rt;
+    };
+
+    this.rtX = mkRt("CheapBloomPass.x");
+    this.rtY = mkRt("CheapBloomPass.y");
+
+    this.blurMat = new THREE.ShaderMaterial({
+      transparent: false,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.NoBlending,
+      uniforms: {
+        tDiffuse: { value: null as THREE.Texture | null },
+        uTexelSize: { value: new THREE.Vector2(1, 1) },
+        uDirection: { value: new THREE.Vector2(1, 0) },
+        uThreshold: { value: threshold },
+        uSoftKnee: { value: 0.12 },
+        uBlurScale: { value: 1.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform vec2 uTexelSize;
+        uniform vec2 uDirection;
+        uniform float uThreshold;
+        uniform float uSoftKnee;
+        uniform float uBlurScale;
+        varying vec2 vUv;
+
+        float luma3(vec3 c) {
+          return dot(c, vec3(0.2126, 0.7152, 0.0722));
+        }
+
+        vec3 sampleBright(vec2 uv) {
+          vec3 c = texture2D(tDiffuse, uv).rgb;
+          float l = luma3(c);
+          float t0 = max(0.0, uThreshold - uSoftKnee);
+          float t1 = uThreshold + uSoftKnee;
+          float w = smoothstep(t0, t1, l);
+          return c * w;
+        }
+
+        void main() {
+          vec2 dir = uDirection * uTexelSize * uBlurScale;
+          // 5-tap Gaussian blur (separable) with a common approximation.
+          vec3 sum = sampleBright(vUv) * 0.227027;
+          sum += sampleBright(vUv + dir * 1.384615) * 0.316216;
+          sum += sampleBright(vUv - dir * 1.384615) * 0.316216;
+          sum += sampleBright(vUv + dir * 3.230769) * 0.070270;
+          sum += sampleBright(vUv - dir * 3.230769) * 0.070270;
+          gl_FragColor = vec4(sum, 1.0);
+        }
+      `,
+    });
+
+    this.combineMat = new THREE.ShaderMaterial({
+      transparent: false,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.NoBlending,
+      uniforms: {
+        tBase: { value: null as THREE.Texture | null },
+        tBloom: { value: null as THREE.Texture | null },
+        strength: { value: strength },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tBase;
+        uniform sampler2D tBloom;
+        uniform float strength;
+        varying vec2 vUv;
+        void main() {
+          vec3 base = texture2D(tBase, vUv).rgb;
+          vec3 bloom = texture2D(tBloom, vUv).rgb * strength;
+          gl_FragColor = vec4(base + bloom, 1.0);
+        }
+      `,
+    });
+
+    this.fsQuad = new FullScreenQuad(this.blurMat);
+  }
+
+  setSize(width: number, height: number) {
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    if (w === this.w && h === this.h) return;
+    this.w = w;
+    this.h = h;
+    this.rtX.setSize(w, h);
+    this.rtY.setSize(w, h);
+    (this.blurMat.uniforms.uTexelSize.value as THREE.Vector2).set(1 / Math.max(1, w), 1 / Math.max(1, h));
+  }
+
+  render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean
+  ) {
+    // Keep signature compatible with Pass.render(), even if we don't need these params.
+    void deltaTime;
+    if (!this.enabled || this.strength <= 0.001) return;
+    if (maskActive) renderer.state.buffers.stencil.setTest(false);
+
+    // Map radius in [0,1] to a blur scale in texels.
+    const blurScale = 1.0 + clamp(this.radius, 0.0, 1.0) * 7.0;
+    this.blurMat.uniforms.uThreshold.value = this.threshold;
+    this.blurMat.uniforms.uBlurScale.value = blurScale;
+
+    // Blur X.
+    this.fsQuad.material = this.blurMat;
+    this.blurMat.uniforms.tDiffuse.value = readBuffer.texture;
+    (this.blurMat.uniforms.uDirection.value as THREE.Vector2).set(1, 0);
+    renderer.setRenderTarget(this.rtX);
+    renderer.clear();
+    this.fsQuad.render(renderer);
+
+    // Blur Y.
+    this.blurMat.uniforms.tDiffuse.value = this.rtX.texture;
+    (this.blurMat.uniforms.uDirection.value as THREE.Vector2).set(0, 1);
+    renderer.setRenderTarget(this.rtY);
+    renderer.clear();
+    this.fsQuad.render(renderer);
+
+    // Combine into writeBuffer (needsSwap=true).
+    this.combineMat.uniforms.tBase.value = readBuffer.texture;
+    this.combineMat.uniforms.tBloom.value = this.rtY.texture;
+    this.combineMat.uniforms.strength.value = this.strength;
+    this.fsQuad.material = this.combineMat;
+    if (maskActive) renderer.state.buffers.stencil.setTest(true);
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    if (this.clear) renderer.clear();
+    this.fsQuad.render(renderer);
+  }
+
+  dispose() {
+    try {
+      this.rtX.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.rtY.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.blurMat.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.combineMat.dispose();
+    } catch {
+      // ignore
+    }
+    try {
+      this.fsQuad.dispose();
     } catch {
       // ignore
     }
@@ -1105,14 +1385,16 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
     dustLayersMask: MASK_DUST,
   });
   const passOverlay = new LayerRenderPass(scene, camera, { layersMask: MASK_OVERLAY, clear: false, useSceneBackground: false });
-  const bloom = new UnrealBloomPass(new THREE.Vector2(opts.width, opts.height), cfg.bloomStrength, cfg.bloomRadius, cfg.bloomThreshold);
+  const bloomUnreal = new UnrealBloomPass(new THREE.Vector2(opts.width, opts.height), cfg.bloomStrength, cfg.bloomRadius, cfg.bloomThreshold);
+  const bloomCheap = new CheapBloomPass(cfg.bloomStrength, cfg.bloomRadius, cfg.bloomThreshold);
   const passOutput = new FinalBlitPass();
 
   composer.addPass(passAll);
   composer.addPass(passBase);
   composer.addPass(passFog);
   composer.addPass(passOverlay);
-  composer.addPass(bloom);
+  composer.addPass(bloomUnreal);
+  composer.addPass(bloomCheap);
   composer.addPass(passOutput);
 
   let lastW = Math.max(1, Math.floor(opts.width));
@@ -1128,8 +1410,6 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
   const starGeo = new THREE.BufferGeometry();
   const starMat = makePointMaterial(texStar, THREE.AdditiveBlending);
-  // Interaction-friendly defaults: prevent huge sprites when zooming in.
-  starMat.uniforms.uMaxPointSize.value = 14.0;
   const starPts = new THREE.Points(starGeo, starMat);
   starPts.renderOrder = 0;
   starPts.layers.set(L_BASE);
@@ -1138,7 +1418,6 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
   const hazeGeo = new THREE.BufferGeometry();
   const hazeMat = makePointMaterial(texHaze, THREE.AdditiveBlending);
-  hazeMat.uniforms.uMaxPointSize.value = 34.0;
   const hazePts = new THREE.Points(hazeGeo, hazeMat);
   hazePts.renderOrder = 1;
   hazePts.layers.set(L_HAZE);
@@ -1147,7 +1426,6 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
   const emGeo = new THREE.BufferGeometry();
   const emMat = makePointMaterial(texEmission, THREE.AdditiveBlending);
-  emMat.uniforms.uMaxPointSize.value = 22.0;
   const emPts = new THREE.Points(emGeo, emMat);
   emPts.renderOrder = 2;
   emPts.layers.set(L_BASE);
@@ -1156,7 +1434,6 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
   const dustGeo = new THREE.BufferGeometry();
   const dustMat = makePointMaterial(texDust, THREE.NormalBlending);
-  dustMat.uniforms.uMaxPointSize.value = 34.0;
   const dustPts = new THREE.Points(dustGeo, dustMat);
   dustPts.renderOrder = 3;
   dustPts.layers.set(L_DUST);
@@ -1184,7 +1461,6 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
   // Optional "conversation nodes" layer (wired via `setScene`).
   const nodeGeo = new THREE.BufferGeometry();
   const nodeMat = makePointMaterial(texEmission, THREE.AdditiveBlending);
-  nodeMat.uniforms.uMaxPointSize.value = 18.0;
   const nodePts = new THREE.Points(nodeGeo, nodeMat);
   nodePts.renderOrder = 4;
   nodePts.layers.set(L_OVERLAY);
@@ -1206,31 +1482,42 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
   const applyFogStyleToMaterials = () => {
     // Keep stars/emission/nodes stable; only haze/dust are tuned by fog knobs.
+    starMat.uniforms.uMaxPointSize.value = cfg.coreMaxPointSize;
+    starMat.uniforms.uDistScale.value = cfg.coreDistScale;
     starMat.uniforms.uSizeMul.value = 1.0;
     starMat.uniforms.uAlphaMul.value = 1.0;
-    starMat.uniforms.uAlphaCutoff.value = 0.01;
+    // Cut off more of the sprite halo so zoom-in stays crisp and points don't feel "too big".
+    starMat.uniforms.uAlphaCutoff.value = 0.03;
     starMat.uniforms.uTemporalScale.value = 1.0;
     starMat.uniforms.uSampleBuckets.value = 1.0;
     starMat.uniforms.uSamplePhase.value = 0.0;
+    emMat.uniforms.uMaxPointSize.value = cfg.coreMaxPointSize;
+    emMat.uniforms.uDistScale.value = cfg.coreDistScale;
     emMat.uniforms.uSizeMul.value = 1.0;
     emMat.uniforms.uAlphaMul.value = 1.0;
-    emMat.uniforms.uAlphaCutoff.value = 0.01;
+    emMat.uniforms.uAlphaCutoff.value = 0.02;
     emMat.uniforms.uTemporalScale.value = 1.0;
     emMat.uniforms.uSampleBuckets.value = 1.0;
     emMat.uniforms.uSamplePhase.value = 0.0;
+    nodeMat.uniforms.uMaxPointSize.value = cfg.coreMaxPointSize;
+    nodeMat.uniforms.uDistScale.value = cfg.coreDistScale;
     nodeMat.uniforms.uSizeMul.value = 1.0;
     nodeMat.uniforms.uAlphaMul.value = 1.0;
-    nodeMat.uniforms.uAlphaCutoff.value = 0.01;
+    nodeMat.uniforms.uAlphaCutoff.value = 0.02;
     nodeMat.uniforms.uTemporalScale.value = 1.0;
     nodeMat.uniforms.uSampleBuckets.value = 1.0;
     nodeMat.uniforms.uSamplePhase.value = 0.0;
 
+    hazeMat.uniforms.uMaxPointSize.value = cfg.fogMaxPointSize;
+    hazeMat.uniforms.uDistScale.value = cfg.fogDistScale;
     hazeMat.uniforms.uSizeMul.value = cfg.hazeSizeMul;
     hazeMat.uniforms.uAlphaMul.value = cfg.hazeAlphaMul;
     hazeMat.uniforms.uAlphaCutoff.value = cfg.fogAlphaCutoff;
     hazeMat.uniforms.uTemporalScale.value = 1.0;
     hazeMat.uniforms.uSampleBuckets.value = 1.0;
     hazeMat.uniforms.uSamplePhase.value = 0.0;
+    dustMat.uniforms.uMaxPointSize.value = cfg.fogMaxPointSize;
+    dustMat.uniforms.uDistScale.value = cfg.fogDistScale;
     dustMat.uniforms.uSizeMul.value = cfg.dustSizeMul;
     dustMat.uniforms.uAlphaMul.value = cfg.dustAlphaMul;
     dustMat.uniforms.uAlphaCutoff.value = cfg.fogAlphaCutoff;
@@ -1241,18 +1528,31 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
   applyFogStyleToMaterials();
 
   const syncBloom = () => {
-    bloom.strength = cfg.bloomStrength;
-    bloom.radius = cfg.bloomRadius;
-    bloom.threshold = cfg.bloomThreshold;
-    // Skip bloom work entirely when strength is effectively zero.
-    bloom.enabled = cfg.bloomStrength > 0.001;
+    // Always keep parameters in sync, even if the pass is currently disabled.
+    bloomUnreal.strength = cfg.bloomStrength;
+    bloomUnreal.radius = cfg.bloomRadius;
+    bloomUnreal.threshold = cfg.bloomThreshold;
+    bloomCheap.strength = cfg.bloomStrength;
+    bloomCheap.radius = cfg.bloomRadius;
+    bloomCheap.threshold = cfg.bloomThreshold;
+
+    const enabled = cfg.bloomStrength > 0.001;
+    bloomUnreal.enabled = enabled && cfg.bloomMode === "unreal";
+    bloomCheap.enabled = enabled && cfg.bloomMode === "cheap";
+
+    if (!enabled) {
+      bloomSizeW = 0;
+      bloomSizeH = 0;
+      return;
+    }
 
     const pr = renderer.getPixelRatio();
     const ds = clamp(cfg.bloomDownsample, 0.25, 1.0);
     const w = Math.max(2, Math.floor(lastW * pr * ds));
     const h = Math.max(2, Math.floor(lastH * pr * ds));
     if (w !== bloomSizeW || h !== bloomSizeH) {
-      bloom.setSize(w, h);
+      if (bloomUnreal.enabled) bloomUnreal.setSize(w, h);
+      if (bloomCheap.enabled) bloomCheap.setSize(w, h);
       bloomSizeW = w;
       bloomSizeH = h;
     }
@@ -1839,30 +2139,41 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
   // exponential blend on update frames to reduce visible "pops". (No per-frame point subsampling,
   // so it shouldn't introduce flicker by itself.)
   let lastDustAccum = false;
-  const syncFogTemporalSampling = () => {
+  const syncFogTemporalSampling = (frameId: number) => {
+    void frameId;
     const every = Math.max(1, Math.floor(cfg.fogUpdateEvery || 1));
     const blend = clamp(cfg.fogTemporalBlend || 0, 0.0, 0.95);
     const hazeLow = cfg.hazeResScale < 0.999;
     const dustLow = cfg.dustResScale < 0.999;
 
-    const hazeTemporal = hazeLow && every > 1 && blend > 1e-4;
+    const temporalOn = every > 1 && blend > 1e-4;
+    const sampleBuckets = Math.max(1, Math.floor(cfg.fogSampleBuckets || 1));
+    // Stochastic subsampling only makes sense when we actually accumulate temporally into low-res RTs.
+    const useSubsample = temporalOn && sampleBuckets > 1 && (hazeLow || dustLow);
+    // Use a fixed stochastic subset to avoid temporal flicker. (Cycling buckets looks higher quality
+    // in theory, but in practice users can see it as "闪烁".)
+    const phase = 0.0;
+
+    const hazeTemporal = hazeLow && temporalOn;
     if (hazeTemporal) {
-      hazeMat.uniforms.uTemporalScale.value = blend;
+      // If we render only 1/N fog points per update, scale the new contribution so the EMA converges
+      // to a similar energy level (limited to <=1 by the shader clamp).
+      hazeMat.uniforms.uTemporalScale.value = clamp(blend * (useSubsample ? sampleBuckets : 1), 0.0, 1.0);
     } else {
       hazeMat.uniforms.uTemporalScale.value = 1.0;
     }
-    hazeMat.uniforms.uSampleBuckets.value = 1.0;
-    hazeMat.uniforms.uSamplePhase.value = 0.0;
+    hazeMat.uniforms.uSampleBuckets.value = hazeTemporal && useSubsample ? sampleBuckets : 1.0;
+    hazeMat.uniforms.uSamplePhase.value = hazeTemporal && useSubsample ? phase : 0.0;
     hazeMat.uniforms.uPremultiply.value = 0.0;
 
-    const dustTemporal = dustLow && every > 1 && blend > 1e-4;
+    const dustTemporal = dustLow && temporalOn;
     if (dustTemporal) {
-      dustMat.uniforms.uTemporalScale.value = blend;
+      dustMat.uniforms.uTemporalScale.value = clamp(blend * (useSubsample ? sampleBuckets : 1), 0.0, 1.0);
     } else {
       dustMat.uniforms.uTemporalScale.value = 1.0;
     }
-    dustMat.uniforms.uSampleBuckets.value = 1.0;
-    dustMat.uniforms.uSamplePhase.value = 0.0;
+    dustMat.uniforms.uSampleBuckets.value = dustTemporal && useSubsample ? sampleBuckets : 1.0;
+    dustMat.uniforms.uSamplePhase.value = dustTemporal && useSubsample ? phase : 0.0;
 
     // For dust temporal blending, use additive + premultiplied output to make EMA stable and linear-ish.
     // (Only matters when dust is rendered into a fog RT; when dustResScale==1 it renders in the base pass.)
@@ -1878,6 +2189,7 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
   let raf = 0;
   let disposed = false;
   let lastRenderAt = performance.now();
+  let frameId = 0;
   const render = () => {
     if (disposed) return;
     raf = window.requestAnimationFrame(render);
@@ -1885,7 +2197,8 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
     const dt = Math.max(0, now - lastRenderAt);
     lastRenderAt = now;
 
-    syncFogTemporalSampling();
+    frameId++;
+    syncFogTemporalSampling(frameId);
 
     // Idle auto-rotate (Trackball modes only). OrbitControls has its own built-in autoRotate.
     if (controlsMode !== "orbit" && cfg.autoRotate && !pointerDown && now - lastUserInputAt > AUTO_ROTATE_IDLE_MS) {
@@ -1914,7 +2227,7 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
   const renderOnce = () => {
     if (disposed) return;
     try {
-      syncFogTemporalSampling();
+      syncFogTemporalSampling(frameId);
       controls.update();
       if (controlsMode === "trackball_upright") {
         camera.up.set(0, 1, 0);
@@ -1969,17 +2282,36 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
 
     let bloomNeedsSizeResync = false;
     let needsImmediateRender = false;
+    if (prev.bloomMode !== cfg.bloomMode) {
+      bloomNeedsSizeResync = true;
+      needsImmediateRender = true;
+    }
+    if (
+      prev.bloomStrength !== cfg.bloomStrength ||
+      prev.bloomRadius !== cfg.bloomRadius ||
+      prev.bloomThreshold !== cfg.bloomThreshold ||
+      prev.bloomDownsample !== cfg.bloomDownsample
+    ) {
+      needsImmediateRender = true;
+    }
     if (
       prev.hazeSizeMul !== cfg.hazeSizeMul ||
       prev.hazeAlphaMul !== cfg.hazeAlphaMul ||
       prev.dustSizeMul !== cfg.dustSizeMul ||
       prev.dustAlphaMul !== cfg.dustAlphaMul ||
-      prev.fogAlphaCutoff !== cfg.fogAlphaCutoff
+      prev.fogAlphaCutoff !== cfg.fogAlphaCutoff ||
+      prev.coreMaxPointSize !== cfg.coreMaxPointSize ||
+      prev.coreDistScale !== cfg.coreDistScale ||
+      prev.fogMaxPointSize !== cfg.fogMaxPointSize ||
+      prev.fogDistScale !== cfg.fogDistScale
     ) {
       applyFogStyleToMaterials();
       needsImmediateRender = true;
     }
     if (prev.fogCompositeMode !== cfg.fogCompositeMode) {
+      needsImmediateRender = true;
+    }
+    if (prev.fogSampleBuckets !== cfg.fogSampleBuckets) {
       needsImmediateRender = true;
     }
     if (prev.controlsMode !== cfg.controlsMode) {
@@ -2218,7 +2550,8 @@ export function createUniverseEngine(opts: EngineOpts): UniverseEngine {
       // ignore
     }
     try {
-      bloom.dispose();
+      bloomUnreal.dispose();
+      bloomCheap.dispose();
     } catch {
       // ignore
     }

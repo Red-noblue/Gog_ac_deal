@@ -7,6 +7,7 @@ import type { AgentChatResponse, AgentMessage, BootstrapResponse, SearchHit, Sum
 import { openByDefault } from "../lib/open";
 import { loadDigestPrefs } from "../lib/digestPrefs";
 import { IconInfo } from "../components/icons";
+import { TutorialEmptyState } from "../components/TutorialEmptyState";
 
 type AssistantPrefs = {
   // Prefer providerId (from aiSummarizeProviders), e.g. "bigmodel:1" / "cloudflareWorkersAi:1"
@@ -629,13 +630,7 @@ export function AiView(props: { embedded?: boolean } = {}) {
               <div className="panel-title">对话</div>
               <div style={{ flex: 1, minHeight: 0, overflow: "auto", paddingRight: 6 }}>
                 {messages.length === 0 ? (
-                  <div className="empty">
-                    你可以这样问：
-                    <div style={{ height: 6 }} />
-                    <div className="small">- “我之前问过关于 WSDM 2026 注册的对话，链接给我”</div>
-                    <div className="small">- “帮我找一个关于串口通信/ubuntu 串口工具的对话”</div>
-                    <div className="small">- “我记得有个对话讲端口占用排查，找出来”</div>
-                  </div>
+                  <TutorialEmptyState tutorialId="assistant" title="第一次使用 AI 助手" />
                 ) : null}
 
                 {messages.map((m, idx) => {

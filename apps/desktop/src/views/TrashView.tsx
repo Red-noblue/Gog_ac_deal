@@ -136,7 +136,7 @@ export function TrashView() {
   }, [confirm, busy]);
 
   return (
-    <div className="app trash-only">
+    <div className="app trash-only utility-page trash-settings-page">
       <header className="topbar">
         <div className="topbar-title">回收站</div>
         <div className="topbar-search">
@@ -155,7 +155,7 @@ export function TrashView() {
         </div>
       </header>
 
-      <div className="trash-only-body">
+      <div className="trash-only-body trash-settings-body">
         <section className="panel">
           <div className="panel-title">设置</div>
           <div className="row">

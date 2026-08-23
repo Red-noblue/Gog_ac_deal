@@ -9,6 +9,12 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [react()],
 
+  resolve: {
+    // The engine is imported via a local path and has its own node_modules, which can lead to
+    // multiple Three.js instances at runtime. Force Vite to dedupe it to a single copy.
+    dedupe: ["three"],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

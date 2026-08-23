@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Gemini 批量导入对话（Continue this chat）
 // @namespace    https://local.tools/
-// @version      0.1.1
+// @version      0.1.2
 // @description  从 share 链接批量点击“Continue this chat”，把对话导入到当前登录的 Gemini 账号（个人账号）。
 // @match        https://gemini.google.com/app*
 // @match        https://gemini.google.com/share/*
+// @match        https://share.gemini.google/*
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -27,10 +28,40 @@
 (function () {
   "use strict";
 
+  const RUNTIME_MARKER_ID = "gemini-bulk-import-runtime-v1";
+  if (document.getElementById(RUNTIME_MARKER_ID)) return;
+  const runtimeMarker = document.createElement("meta");
+  runtimeMarker.id = RUNTIME_MARKER_ID;
+  document.documentElement.appendChild(runtimeMarker);
+
   // eslint-disable-next-line no-console
   console.log("[GeminiBulkImport] userscript loaded:", location.href);
 
   const STORAGE_KEY = "__gemini_bulk_import_v1";
+  const PANEL_MODE_KEY = "__gemini_extension_panel_mode_v1";
+  const SHARE_LEGACY_STORAGE_KEY = "__gemini_bulk_share_v1";
+
+  function getPanelMode() {
+    return localStorage.getItem(PANEL_MODE_KEY) === "import" ? "import" : "share";
+  }
+
+  function setPanelMode(mode) {
+    localStorage.setItem(PANEL_MODE_KEY, mode === "import" ? "import" : "share");
+    window.dispatchEvent(new CustomEvent("gemini-extension-panel-mode-change"));
+  }
+
+  function enableSharePanelState() {
+    try {
+      const raw = localStorage.getItem(SHARE_LEGACY_STORAGE_KEY);
+      if (!raw) return;
+      const value = JSON.parse(raw);
+      value.ui ||= {};
+      value.ui.panel_closed = false;
+      localStorage.setItem(SHARE_LEGACY_STORAGE_KEY, JSON.stringify(value));
+    } catch {
+      // ignore malformed legacy state
+    }
+  }
 
   const CFG = {
     uiPollIntervalMs: 200,
@@ -191,21 +222,36 @@
   }
 
   function isOnSharePage() {
-    return location.pathname.startsWith("/share/");
+    return (location.hostname === "gemini.google.com" && location.pathname.startsWith("/share/")) ||
+      location.hostname === "share.gemini.google";
+  }
+
+  function isGeminiShareUrl(value) {
+    try {
+      const url = new URL(String(value || "").trim(), location.origin);
+      if (url.hostname === "gemini.google.com") return /^\/share\/[^/]+/i.test(url.pathname);
+      if (url.hostname === "share.gemini.google") return /^\/[^/]+/i.test(url.pathname);
+    } catch {
+      // ignore malformed URLs
+    }
+    return false;
   }
 
   function normalizeShareUrl(u) {
     const s = String(u || "").trim();
     if (!s) return "";
     let abs = s;
-    if (abs.startsWith("gemini.google.com/share/")) abs = `https://${abs}`;
+    if (abs.startsWith("gemini.google.com/share/") || abs.startsWith("share.gemini.google/")) {
+      abs = `https://${abs}`;
+    }
     try {
       const url = new URL(abs, location.origin);
+      if (!isGeminiShareUrl(url.href)) return "";
       // 只保留 origin + pathname，去掉 query/hash，确保去重稳定。
       const p = url.pathname.replace(/\/+$/, "");
       return `${url.origin}${p}`;
     } catch {
-      return s;
+      return "";
     }
   }
 
@@ -218,6 +264,118 @@
     st.processed ||= {};
     st.processed[targetLabel] ||= {};
     return st.processed[targetLabel];
+  }
+
+  function switchToShareMode() {
+    const st = loadStore();
+    st.run_control ||= {};
+    st.run_control.running = false;
+    st.ui ||= {};
+    st.ui.panel_closed = true;
+    saveStore(st);
+    enableSharePanelState();
+    setPanelMode("share");
+    document.getElementById("gemini-bulk-import-panel")?.remove();
+  }
+
+  function removeTextInputDialog() {
+    document.getElementById("gemini-bulk-text-input-dialog")?.remove();
+  }
+
+  function requestTextInput({ title, hint, initialValue = "", placeholder = "", submitLabel = "保存" } = {}) {
+    removeTextInputDialog();
+    return new Promise((resolve) => {
+      const overlay = document.createElement("div");
+      overlay.id = "gemini-bulk-text-input-dialog";
+      overlay.style.position = "fixed";
+      overlay.style.inset = "0";
+      overlay.style.zIndex = "2147483647";
+      overlay.style.display = "flex";
+      overlay.style.alignItems = "center";
+      overlay.style.justifyContent = "center";
+      overlay.style.padding = "12px";
+      overlay.style.background = "rgba(0,0,0,0.48)";
+
+      const dialog = document.createElement("section");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.style.width = "min(460px, calc(100vw - 24px))";
+      dialog.style.padding = "16px";
+      dialog.style.color = "#fff";
+      dialog.style.background = "rgba(25,25,25,0.98)";
+      dialog.style.border = "1px solid rgba(255,255,255,0.2)";
+      dialog.style.borderRadius = "10px";
+      dialog.style.boxShadow = "0 18px 60px rgba(0,0,0,0.45)";
+      overlay.appendChild(dialog);
+
+      const heading = document.createElement("div");
+      heading.textContent = title || "输入内容";
+      heading.style.fontSize = "16px";
+      heading.style.fontWeight = "700";
+      heading.style.marginBottom = "8px";
+      dialog.appendChild(heading);
+
+      const hintEl = document.createElement("div");
+      hintEl.textContent = hint || "";
+      hintEl.style.marginBottom = "10px";
+      hintEl.style.color = "rgba(255,255,255,0.68)";
+      hintEl.style.fontSize = "12px";
+      hintEl.style.lineHeight = "1.45";
+      dialog.appendChild(hintEl);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = initialValue;
+      input.placeholder = placeholder;
+      input.style.width = "100%";
+      input.style.boxSizing = "border-box";
+      input.style.padding = "9px 10px";
+      input.style.border = "1px solid rgba(255,255,255,0.25)";
+      input.style.borderRadius = "8px";
+      input.style.color = "#fff";
+      input.style.background = "rgba(255,255,255,0.08)";
+      dialog.appendChild(input);
+
+      const footer = document.createElement("div");
+      footer.style.display = "flex";
+      footer.style.justifyContent = "flex-end";
+      footer.style.gap = "8px";
+      footer.style.marginTop = "12px";
+      dialog.appendChild(footer);
+      const cancel = document.createElement("button");
+      cancel.textContent = "取消";
+      const submit = document.createElement("button");
+      submit.textContent = submitLabel;
+      for (const button of [cancel, submit]) {
+        button.style.padding = "7px 10px";
+        button.style.border = "1px solid rgba(255,255,255,0.22)";
+        button.style.borderRadius = "8px";
+        button.style.color = "#fff";
+        button.style.cursor = "pointer";
+      }
+      cancel.style.background = "rgba(255,255,255,0.08)";
+      submit.style.background = "#1a73e8";
+      footer.appendChild(cancel);
+      footer.appendChild(submit);
+
+      const finish = (value) => {
+        overlay.remove();
+        resolve(value);
+      };
+      cancel.addEventListener("click", () => finish(null));
+      submit.addEventListener("click", () => finish(input.value.trim()));
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") finish(null);
+        if (event.key === "Enter" && !event.isComposing) submit.click();
+      });
+      overlay.addEventListener("mousedown", (event) => {
+        if (event.target === overlay) finish(null);
+      });
+
+      document.body.appendChild(overlay);
+      input.focus();
+      input.select();
+    });
   }
 
   function isOk(v) {
@@ -244,6 +402,8 @@
   }
 
   function ensurePanel() {
+    if (getPanelMode() !== "import" || document.getElementById("gemini-bulk-share-panel")) return null;
+    if (loadStore().ui?.panel_closed) return null;
     const existing = document.getElementById("gemini-bulk-import-panel");
     if (existing) return existing;
 
@@ -254,7 +414,7 @@
     panel.style.right = "12px";
     panel.style.bottom = "auto";
     panel.style.left = "auto";
-    panel.style.width = "340px";
+    panel.style.width = "360px";
     panel.style.zIndex = "2147483647";
     panel.style.background = "rgba(20, 20, 20, 0.92)";
     panel.style.color = "#fff";
@@ -263,20 +423,41 @@
     panel.style.border = "1px solid rgba(255,255,255,0.18)";
     panel.style.borderRadius = "10px";
     panel.style.boxShadow = "0 10px 30px rgba(0,0,0,0.35)";
-    panel.style.padding = "10px";
+    panel.style.padding = "12px";
 
-    function mkBtn(label, onClick, { small } = {}) {
+    function mkBtn(label, onClick, { small, title, kind = "normal" } = {}) {
       const b = document.createElement("button");
       b.textContent = label;
       b.style.padding = small ? "4px 6px" : "6px 8px";
       b.style.borderRadius = "8px";
       b.style.border = "1px solid rgba(255,255,255,0.22)";
-      b.style.background = "rgba(255,255,255,0.08)";
+      b.style.background = kind === "primary"
+        ? "#1a73e8"
+        : kind === "danger"
+          ? "#b3261e"
+          : "rgba(255,255,255,0.08)";
       b.style.color = "#fff";
       b.style.cursor = "pointer";
       b.style.lineHeight = "1.2";
+      b.style.fontWeight = kind === "normal" ? "500" : "700";
+      b.style.minHeight = small ? "28px" : "32px";
+      if (title) {
+        b.title = title;
+        b.setAttribute("aria-label", title);
+      }
       b.addEventListener("click", onClick);
       return b;
+    }
+
+    function addSectionLabel(text) {
+      const label = document.createElement("div");
+      label.textContent = text;
+      label.style.margin = "8px 0 5px";
+      label.style.color = "rgba(255,255,255,0.62)";
+      label.style.fontSize = "11px";
+      label.style.fontWeight = "700";
+      label.style.letterSpacing = "0.02em";
+      return label;
     }
 
     const headerRow = document.createElement("div");
@@ -288,7 +469,7 @@
     panel.appendChild(headerRow);
 
     const title = document.createElement("div");
-    title.textContent = "Gemini 批量导入";
+    title.textContent = "导入公开对话";
     title.style.fontWeight = "700";
     title.style.userSelect = "none";
     headerRow.appendChild(title);
@@ -299,7 +480,7 @@
     headerRow.appendChild(headerBtns);
 
     const collapseBtn = mkBtn(
-      "折叠",
+      "⌃",
       () => {
         const st = loadStore();
         st.ui ||= {};
@@ -307,10 +488,37 @@
         saveStore(st);
         renderCollapsed();
       },
-      { small: true },
+      { small: true, title: "收起面板内容" },
     );
     collapseBtn.id = "gemini-bulk-import-collapse-btn";
+    collapseBtn.style.minWidth = "30px";
+    collapseBtn.style.fontSize = "17px";
     headerBtns.appendChild(collapseBtn);
+
+    headerBtns.appendChild(
+      mkBtn("切换到分享", switchToShareMode, {
+        small: true,
+        title: "切换回源账号分享模式，导入面板将隐藏",
+      }),
+    );
+
+    const closeBtn = mkBtn("×", () => {
+      const st = loadStore();
+      st.run_control ||= {};
+      st.run_control.running = false;
+      st.ui ||= {};
+      st.ui.panel_closed = true;
+      saveStore(st);
+      document.getElementById("gemini-bulk-import-panel")?.remove();
+    }, {
+      small: true,
+      kind: "danger",
+      title: "关闭面板；如需再次打开，请点击浏览器扩展程序图标中的 Gemini 链接助手",
+    });
+    closeBtn.style.minWidth = "30px";
+    closeBtn.style.fontSize = "18px";
+    closeBtn.style.lineHeight = "1";
+    headerBtns.appendChild(closeBtn);
 
     const bodyWrap = document.createElement("div");
     bodyWrap.id = "gemini-bulk-import-body";
@@ -322,6 +530,22 @@
     accountLine.style.marginBottom = "8px";
     bodyWrap.appendChild(accountLine);
 
+    const accountHint = document.createElement("div");
+    accountHint.textContent = "目标标识只用于区分导入记录，不会切换 Google 账号。当前为目标账号导入模式，请使用另一个 Chrome 配置文件。";
+    accountHint.style.margin = "-4px 0 8px";
+    accountHint.style.color = "rgba(255,255,255,0.58)";
+    accountHint.style.fontSize = "11px";
+    accountHint.style.lineHeight = "1.4";
+    bodyWrap.appendChild(accountHint);
+    bodyWrap.appendChild(addSectionLabel("文件与导入操作"));
+
+    const fileHint = document.createElement("div");
+    fileHint.textContent = "第一步：选择由公开链接导出的 JSON/CSV 文件";
+    fileHint.style.marginBottom = "5px";
+    fileHint.style.color = "rgba(255,255,255,0.78)";
+    fileHint.style.fontSize = "11px";
+    bodyWrap.appendChild(fileHint);
+
     const fileLine = document.createElement("div");
     fileLine.style.display = "flex";
     fileLine.style.alignItems = "center";
@@ -332,6 +556,7 @@
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileInput.accept = ".json,.csv,.txt";
+    fileInput.title = "选择由公开链接导出的 JSON、CSV 或文本文件";
     fileInput.style.flex = "1";
     fileInput.style.maxWidth = "220px";
     fileInput.style.fontSize = "12px";
@@ -343,7 +568,7 @@
     fileLine.appendChild(fileInput);
 
     const loadBtn = mkBtn(
-      "加载文件",
+      "读取链接文件",
       async () => {
         const f = fileInput.files && fileInput.files[0];
         if (!f) {
@@ -352,30 +577,36 @@
         }
         await loadQueueFromFile(f);
       },
-      { small: true },
+      { small: true, title: "读取并替换当前待导入队列" },
     );
     fileLine.appendChild(loadBtn);
 
     const btnRow = document.createElement("div");
-    btnRow.style.display = "flex";
-    btnRow.style.flexWrap = "wrap";
+    btnRow.style.display = "grid";
+    btnRow.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
     btnRow.style.gap = "6px";
     btnRow.style.marginBottom = "8px";
     bodyWrap.appendChild(btnRow);
 
     btnRow.appendChild(
-      mkBtn("设置目标账号标签", () => {
+      mkBtn("设置目标账号标识", async () => {
         const st = loadStore();
-        const next = prompt("目标账号标签（仅用于脚本记录区分；不影响实际登录账号）：", st.target_label || "");
+        const next = await requestTextInput({
+          title: "设置目标账号标识",
+          hint: "用于区分本机导入记录，不会切换当前 Google 账号。",
+          initialValue: st.target_label || "",
+          placeholder: "例如：Michael",
+        });
         if (next == null) return;
-        st.target_label = next.trim();
-        saveStore(st);
+        const latest = loadStore();
+        latest.target_label = next;
+        saveStore(latest);
         renderAccount();
-      }),
+      }, { title: "设置导入记录使用的目标标识，不会切换 Google 账号" }),
     );
 
     btnRow.appendChild(
-      mkBtn("开始/续跑", async () => {
+      mkBtn("开始导入 / 继续", async () => {
         const st = loadStore();
         if (!st.queue?.items?.length) {
           alert("请先加载导入文件（JSON/CSV）。");
@@ -390,24 +621,40 @@
         st.run_control.started_at ||= nowIso();
         st.run_control.consecutive_fails = Number(st.run_control.consecutive_fails || 0);
         saveStore(st);
-        log("开始/续跑：将自动打开 share 链接并点击 Continue this chat。");
+        log("开始导入：将自动打开公开链接并点击“继续此对话”。");
         kickRunner("manual_start");
-      }),
+      }, { kind: "primary", title: "按队列逐条导入公开对话，并保存处理进度" }),
     );
 
     btnRow.appendChild(
-      mkBtn("停止", () => {
+      mkBtn("停止导入", () => {
         const st = loadStore();
         st.run_control ||= {};
         st.run_control.running = false;
         saveStore(st);
-        log("已停止（running=false）。");
+        log("已停止导入任务。");
         renderAccount();
-      }),
+      }, { kind: "danger", title: "停止当前导入任务，保留已完成进度" }),
     );
 
-    btnRow.appendChild(
-      mkBtn("重置本目标进度", () => {
+    const maintenance = document.createElement("details");
+    maintenance.style.margin = "2px 0 8px";
+    const maintenanceSummary = document.createElement("summary");
+    maintenanceSummary.textContent = "进度维护（清空/重置）";
+    maintenanceSummary.style.cursor = "pointer";
+    maintenanceSummary.style.color = "rgba(255,255,255,0.72)";
+    maintenanceSummary.style.fontSize = "11px";
+    maintenance.appendChild(maintenanceSummary);
+    const maintenanceRow = document.createElement("div");
+    maintenanceRow.style.display = "grid";
+    maintenanceRow.style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
+    maintenanceRow.style.gap = "6px";
+    maintenanceRow.style.marginTop = "6px";
+    maintenance.appendChild(maintenanceRow);
+    bodyWrap.appendChild(maintenance);
+
+    maintenanceRow.appendChild(
+      mkBtn("清空本账号导入记录", () => {
         const st = loadStore();
         const target = getTargetLabel(st);
         const ok = confirm(`将清空目标「${target}」的导入进度（不会清空队列）。继续吗？`);
@@ -421,11 +668,11 @@
         saveStore(st);
         log(`已重置目标「${target}」进度。`);
         renderAccount();
-      }),
+      }, { kind: "danger", title: "清空当前目标的导入状态，但保留待导入队列" }),
     );
 
-    btnRow.appendChild(
-      mkBtn("清空队列", () => {
+    maintenanceRow.appendChild(
+      mkBtn("清空待导入列表", () => {
         const st = loadStore();
         const ok = confirm("将清空当前导入队列（items），并停止运行。继续吗？");
         if (!ok) return;
@@ -433,13 +680,13 @@
         st.run_control ||= {};
         st.run_control.running = false;
         saveStore(st);
-        log("已清空队列。");
+        log("已清空待导入列表。");
         renderAccount();
-      }),
+      }, { kind: "danger", title: "删除当前待导入队列并停止任务" }),
     );
 
     btnRow.appendChild(
-      mkBtn("导出报告", () => {
+      mkBtn("下载导入报告", () => {
         const st = loadStore();
         const target = getTargetLabel(st);
         const map = getProcessedMap(st, target);
@@ -476,16 +723,16 @@
           JSON.stringify(payload, null, 2),
           "application/json",
         );
-        log(`已导出报告：${reportItems.length} 条`);
-      }),
+        log(`已下载导入报告：${reportItems.length} 条`);
+      }, { title: "下载当前导入队列及处理结果报告" }),
     );
 
     btnRow.appendChild(
-      mkBtn("补全 app_url", async () => {
+      mkBtn("修复对话链接", async () => {
         const st = loadStore();
         const target = getTargetLabel(st);
         if (!isOnAppPage()) {
-          alert("请在 https://gemini.google.com/app 页面执行“补全 app_url”。");
+          alert("请在 https://gemini.google.com/app 页面执行“修复对话链接”。");
           return;
         }
         if (!st.queue?.items?.length) {
@@ -547,10 +794,12 @@
 
         st.processed[target] = map;
         saveStore(st);
-        log(`补全 app_url：尝试=${tried}，成功补全/修正=${fixed}。提示：若找不到标题，请先在左侧列表滚动确保已加载。`);
+        log(`修复对话链接：尝试=${tried}，成功补全/修正=${fixed}。提示：若找不到标题，请先在左侧列表滚动确保已加载。`);
         renderAccount();
-      }),
+      }, { title: "根据当前左侧对话列表补全缺失的对话链接" }),
     );
+
+    bodyWrap.appendChild(addSectionLabel("导入进度"));
 
     // Stats box
     const statsBox = document.createElement("pre");
@@ -610,6 +859,15 @@
         panel.style.bottom = "12px";
       };
 
+      const setLeftOfShare = (shareRect) => {
+        const panelWidth = panel.getBoundingClientRect().width;
+        const left = Math.round(shareRect.left - gap - panelWidth);
+        panel.style.left = `${Math.max(gap, left)}px`;
+        panel.style.right = "auto";
+        panel.style.top = `${Math.max(12, Math.round(shareRect.top))}px`;
+        panel.style.bottom = "auto";
+      };
+
       if (!sharePanel || !isVisible(sharePanel)) {
         setTopRight();
         return;
@@ -625,7 +883,9 @@
       // If we don't have enough space, fall back to bottom-right.
       const pr = panel.getBoundingClientRect();
       if (pr.bottom > window.innerHeight - gap) {
-        setBottomRight();
+        const panelWidth = pr.width;
+        if (r.left - gap - panelWidth >= gap) setLeftOfShare(r);
+        else setBottomRight();
       }
     } catch {
       // ignore
@@ -639,7 +899,7 @@
     const target = getTargetLabel(st);
     const running = !!st.run_control?.running;
     const src = st.queue?.source_file_name ? `文件=${st.queue.source_file_name}` : "未加载文件";
-    el.textContent = `目标="${target}" | ${src} | running=${running ? "是" : "否"}`;
+    el.textContent = `目标="${target}" | ${src} | 状态=${running ? "进行中" : "已停止"}`;
     renderStats();
   }
 
@@ -650,7 +910,9 @@
     const st = loadStore();
     const collapsed = !!st.ui?.collapsed;
     body.style.display = collapsed ? "none" : "block";
-    btn.textContent = collapsed ? "展开" : "折叠";
+    btn.textContent = collapsed ? "⌄" : "⌃";
+    btn.title = collapsed ? "展开面板内容" : "收起面板内容";
+    btn.setAttribute("aria-label", btn.title);
   }
 
   function renderStats() {
@@ -664,7 +926,7 @@
     const lines = [
       `统计（目标="${s.target}"）`,
       `队列：总数=${s.total} | 待处理≈${s.pending} | 成功=${s.ok} | 失败≈${s.fail}`,
-      `游标：cursor=${cursor} | 连续失败=${consec}/${CFG.maxConsecutiveFails} | running=${running ? "是" : "否"}`,
+      `游标：${cursor} | 连续失败=${consec}/${CFG.maxConsecutiveFails} | 状态=${running ? "进行中" : "已停止"}`,
       `当前页：${location.pathname}`,
     ];
     el.textContent = lines.join("\n");
@@ -757,7 +1019,7 @@
     for (const it of rawItems) {
       if (!it || typeof it !== "object") continue;
       const url = normalizeShareUrl(it.url);
-      if (!url || !url.includes("/share/")) continue;
+      if (!url) continue;
       const title = normalizeText(it.title || "") || "(无标题)";
       const created_text = normalizeText(it.created_text || "");
       const scraped_at = normalizeText(it.scraped_at || "");
@@ -821,7 +1083,7 @@
     for (const line of lines.slice(1)) {
       const cols = csvSplitLine(line);
       const url = normalizeShareUrl(cols[iUrl]);
-      if (!url || !url.includes("/share/")) continue;
+      if (!url) continue;
       const title = normalizeText(cols[iTitle] || "") || "(无标题)";
       const account = normalizeText(cols[iAccount] || "");
       const created_text = normalizeText(cols[iCreated] || "");
@@ -839,7 +1101,7 @@
     const byUrl = new Map();
     for (const l of lines) {
       const url = normalizeShareUrl(l);
-      if (!url || !url.includes("/share/")) continue;
+      if (!url) continue;
       byUrl.set(url, { title: "(unknown)", url, created_text: "", scraped_at: "", account: "" });
     }
     return Array.from(byUrl.values());
@@ -869,16 +1131,27 @@
     return null;
   }
 
+  function isSpecificGeminiAppHref(href) {
+    const h = String(href || "");
+    if (!(h.startsWith("/app/") || h.startsWith("https://gemini.google.com/app/"))) return false;
+    return h !== "/app" && h !== "/app/" && h.length > "/app/".length;
+  }
+
+  function conversationAnchorFromNode(node) {
+    if (!node) return null;
+    if (node.matches?.("a[href]")) return node;
+    return node.querySelector?.("a[href]") || null;
+  }
+
   function extractConversationAnchors() {
     // Prefer the left sidebar list entries, similar to the export script.
-    const preferred = Array.from(document.querySelectorAll('a[data-test-id="conversation"][href]'))
+    // Gemini currently puts data-test-id="conversation" on <gem-nav-list-item>, not on the <a>.
+    const preferred = Array.from(document.querySelectorAll('[data-test-id="conversation"]'))
+      .map(conversationAnchorFromNode)
+      .filter(Boolean)
       .filter((a) => {
         const href = a.getAttribute("href") || "";
-        return href.startsWith("/app/") || href.startsWith("https://gemini.google.com/app/");
-      })
-      .filter((a) => {
-        const href = a.getAttribute("href") || "";
-        return href !== "/app" && href !== "/app/" && href.length > "/app/".length;
+        return isSpecificGeminiAppHref(href);
       });
 
     const anchors = preferred.length
@@ -886,11 +1159,7 @@
       : Array.from(document.querySelectorAll("a[href]"))
           .filter((a) => {
             const href = a.getAttribute("href") || "";
-            return href.startsWith("/app/") || href.startsWith("https://gemini.google.com/app/");
-          })
-          .filter((a) => {
-            const href = a.getAttribute("href") || "";
-            return href !== "/app" && href !== "/app/" && href.length > "/app/".length;
+            return isSpecificGeminiAppHref(href);
           });
 
     const uniq = new Map();
@@ -1033,10 +1302,19 @@
 
     const target = getTargetLabel(st0);
     const map = getProcessedMap(st0, target);
-    const curUrl = normalizeShareUrl(location.href);
+    let curUrl = normalizeShareUrl(location.href);
 
     // 如果当前 share url 不在队列里：仍允许继续跑（跳到下一个）。
-    const inQueue = st0.queue.items.some((it) => normalizeShareUrl(it.url) === curUrl);
+    const directInQueue = st0.queue.items.some((it) => normalizeShareUrl(it.url) === curUrl);
+    const cursor = Number(st0.queue.cursor);
+    const cursorItem = Number.isInteger(cursor) ? st0.queue.items[cursor] : null;
+    const cursorUrl = cursorItem ? normalizeShareUrl(cursorItem.url) : "";
+    const redirectedShortLink = !directInQueue &&
+      isOnSharePage() &&
+      location.hostname === "gemini.google.com" &&
+      cursorUrl.startsWith("https://share.gemini.google/");
+    if (redirectedShortLink) curUrl = cursorUrl;
+    const inQueue = directInQueue || redirectedShortLink;
     if (!inQueue) {
       log(`当前 share 链接不在队列中：${curUrl}（将跳到下一条）`);
       await sleep(500);
@@ -1201,7 +1479,53 @@
     const st = loadStore();
     if (!st.run_control?.running) return;
     if (!st.queue?.items?.length) return;
-    // 在 /app 页也可续跑：比如点击 Continue 后跳转到 /app/<id>，下一步直接跳下一条 share。
+
+    const target = getTargetLabel(st);
+    const map = getProcessedMap(st, target);
+    const cursor = Number(st.queue.cursor || 0);
+    const item = st.queue.items[cursor];
+    const shareUrl = normalizeShareUrl(item?.url);
+    const current = shareUrl ? map[shareUrl] : null;
+
+    // Continue 会销毁公开链接页面；在新 /app 页面确认本条结果后才能继续下一条。
+    if (shareUrl && current?.status === "importing") {
+      const directAppUrl = /^\/app\/[^/]+/i.test(location.pathname) ? location.href : "";
+      const resolvedAppUrl = directAppUrl || await resolveAppUrlFromSidebar(item?.title || "", { timeoutMs: 25_000 });
+      const latest = loadStore();
+      const latestMap = getProcessedMap(latest, target);
+
+      if (!isOk(latestMap[shareUrl])) {
+        if (resolvedAppUrl) {
+          latestMap[shareUrl] = {
+            ...(latestMap[shareUrl] || {}),
+            status: "ok",
+            title: item?.title || "(无标题)",
+            imported_at: nowIso(),
+            app_url: resolvedAppUrl,
+            last_at: nowIso(),
+            last_error: "",
+          };
+          latest.run_control.consecutive_fails = 0;
+          saveStore(latest);
+          log(`已在 Gemini 对话列表中确认导入：${resolvedAppUrl}`);
+        } else {
+          latestMap[shareUrl] = {
+            ...(latestMap[shareUrl] || {}),
+            status: "app_import_unverified",
+            title: item?.title || "(无标题)",
+            last_at: nowIso(),
+            last_error: "Continue 后进入 /app，但未找到对应对话",
+          };
+          latest.run_control.running = false;
+          latest.run_control.consecutive_fails = Number(latest.run_control.consecutive_fails || 0) + 1;
+          saveStore(latest);
+          log("导入已停止：Continue 后进入 /app，但无法在对话列表中确认本条导入，未继续重复请求。");
+          renderAccount();
+          return;
+        }
+      }
+    }
+
     await sleep(jitterDelay());
     kickRunner("on_app_page");
   }
@@ -1210,13 +1534,20 @@
   try {
     // Persisted log: restore previous lines first so navigation doesn't "reset" the log view.
     hydrateLogFromStore();
+    const initialStore = loadStore();
+    if (initialStore.run_control?.running) {
+      setPanelMode("import");
+      document.getElementById("gemini-bulk-share-panel")?.remove();
+    }
     ensurePanel();
 
     // Keep the panel alive across SPA re-renders.
     setInterval(() => {
       try {
         const p = document.getElementById("gemini-bulk-import-panel");
-        if (!p) {
+        if (getPanelMode() !== "import" || document.getElementById("gemini-bulk-share-panel")) {
+          p?.remove();
+        } else if (!p) {
           ensurePanel();
         } else {
           // Re-evaluate position because the export panel can appear later or be collapsed.

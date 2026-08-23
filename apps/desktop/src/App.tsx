@@ -9,6 +9,7 @@ import { TrashView } from "./views/TrashView";
 import { VectorView } from "./views/VectorView";
 import { ViewerView } from "./views/ViewerView";
 import { BulkSettingsView } from "./views/BulkSettingsView";
+import { AiKeysView } from "./views/AiKeysView";
 
 const LazyUniverseView = lazy(() => import("./views/UniverseView").then((m) => ({ default: m.UniverseView })));
 
@@ -27,6 +28,8 @@ export default function App() {
       <NetworkView />
     ) : view === "bulk_settings" ? (
       <BulkSettingsView />
+    ) : view === "ai_keys" ? (
+      <AiKeysView />
     ) : view === "viewer" ? (
       <ViewerView />
     ) : view === "universe" ? (

@@ -67,9 +67,14 @@ fn now_iso_utc() -> String {
 
 pub fn extract_share_id(url: &str) -> Option<String> {
     let u = url.trim();
-    let marker = "/share/";
-    let pos = u.find(marker)?;
-    let id = &u[pos + marker.len()..];
+    let (pos, marker_len) = if let Some(pos) = u.find("/share/") {
+        (pos, "/share/".len())
+    } else if let Some(pos) = u.find("share.gemini.google/") {
+        (pos + "share.gemini.google".len(), "/".len())
+    } else {
+        return None;
+    };
+    let id = &u[pos + marker_len..];
     let id = id
         .split(|c| c == '?' || c == '#' || c == '/')
         .next()
@@ -80,6 +85,23 @@ pub fn extract_share_id(url: &str) -> Option<String> {
     } else {
         Some(id.to_string())
     }
+}
+
+pub fn resolve_share_id(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<String, String> {
+    let initial = extract_share_id(url).ok_or_else(|| "URL 不是 gemini share 链接".to_string())?;
+    if !url.to_ascii_lowercase().contains("share.gemini.google/") {
+        return Ok(initial);
+    }
+
+    let response = client
+        .get(url.trim())
+        .send()
+        .map_err(|e| format!("解析 Gemini 短链接失败：{e}"))?;
+    let final_url = response.url().as_str();
+    Ok(extract_share_id(final_url).unwrap_or(initial))
 }
 
 fn build_batchexecute_url(share_id: &str, hl: &str) -> String {
@@ -321,5 +343,23 @@ fn scan_asst_texts(v: &Value, out: &mut Vec<String>) {
     }
     for child in arr {
         scan_asst_texts(child, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_share_id;
+
+    #[test]
+    fn extract_share_id_supports_legacy_and_current_hosts() {
+        assert_eq!(
+            extract_share_id("https://gemini.google.com/share/legacy-id?hl=zh-CN"),
+            Some("legacy-id".to_string())
+        );
+        assert_eq!(
+            extract_share_id("https://share.gemini.google/current-id"),
+            Some("current-id".to_string())
+        );
+        assert_eq!(extract_share_id("https://example.com/current-id"), None);
     }
 }

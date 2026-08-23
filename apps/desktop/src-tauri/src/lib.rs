@@ -5113,16 +5113,16 @@ fn run_gemini_fetch_worker(
         // Mark running + bump attempts.
         let _ = db.mark_body_running(j.row_id);
 
-        let share_id = match gemini_fetch::extract_share_id(&url) {
-            Some(x) => x,
-            None => {
-                let _ = db.set_body_error(j.row_id, "URL 不是 gemini share 链接");
+        let share_id = match gemini_fetch::resolve_share_id(&client, &url) {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = db.set_body_error(j.row_id, &e);
                 if let Ok(mut rt) = state.gemini_fetch.lock() {
                     rt.status.done += 1;
                     rt.status.failed += 1;
                     rt.status.message = format!(
-                        "失败：URL 无法解析 share_id（{}/{}）",
-                        rt.status.done, rt.status.queued
+                        "失败：{}（{}/{}）",
+                        e, rt.status.done, rt.status.queued
                     );
                     let _ = app.emit("zys:gemini-fetch-status", rt.status.clone());
                 }

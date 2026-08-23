@@ -1,5 +1,6 @@
+// 本组件提供桌面端主导航，并记住用户主动选择的展开/折叠状态。
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { IconChevronLeft, IconChevronRight } from "./icons";
 
 export type NavItem = {
@@ -13,18 +14,19 @@ export type NavItem = {
 
 const NAV_COLLAPSED_KEY = "zys_nav_collapsed_v1";
 
-export function NavRail(props: { items: NavItem[] }) {
-  const [collapsed, setCollapsed] = useState(true);
+function readNavCollapsedPreference(): boolean {
+  try {
+    const raw = localStorage.getItem(NAV_COLLAPSED_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // ignore
+  }
+  return false;
+}
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(NAV_COLLAPSED_KEY);
-      if (raw === "0") setCollapsed(false);
-      if (raw === "1") setCollapsed(true);
-    } catch {
-      // ignore
-    }
-  }, []);
+export function NavRail(props: { items: NavItem[] }) {
+  const [collapsed, setCollapsed] = useState(readNavCollapsedPreference);
 
   function toggle() {
     setCollapsed((v) => {
@@ -38,7 +40,7 @@ export function NavRail(props: { items: NavItem[] }) {
     });
   }
 
-  const navClass = useMemo(() => (collapsed ? "navrail navrail-collapsed" : "navrail"), [collapsed]);
+  const navClass = collapsed ? "navrail navrail-collapsed" : "navrail";
 
   return (
     <nav className={navClass} aria-label="导航">
@@ -49,8 +51,10 @@ export function NavRail(props: { items: NavItem[] }) {
             className={`nav-item ${it.active ? "nav-item-active" : ""}`}
             onClick={() => it.onClick()}
             type="button"
+            aria-label={it.label}
+            aria-current={it.active ? "page" : undefined}
+            title={collapsed ? it.label : undefined}
           >
-            {/* Expanded: label at left of icon; Collapsed: icon only */}
             {!collapsed ? <span className="nav-label">{it.label}</span> : null}
             <span className="nav-icon">{it.icon}</span>
             {it.badge ? <span className="nav-badge">{it.badge}</span> : null}
@@ -60,7 +64,13 @@ export function NavRail(props: { items: NavItem[] }) {
       </div>
 
       <div className="navrail-bottom">
-        <button className="nav-toggle" onClick={toggle} type="button" title={collapsed ? "展开" : "折叠"}>
+        <button
+          className="nav-toggle"
+          onClick={toggle}
+          type="button"
+          title={collapsed ? "展开导航" : "折叠导航"}
+          aria-label={collapsed ? "展开导航" : "折叠导航"}
+        >
           <span className="nav-icon">{collapsed ? <IconChevronRight /> : <IconChevronLeft />}</span>
           {!collapsed ? <span className="nav-label">折叠</span> : null}
           {collapsed ? <span className="nav-tooltip">展开/折叠</span> : null}

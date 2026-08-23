@@ -132,7 +132,7 @@ fn normalize(s: Option<&str>) -> String {
 }
 
 fn is_share_url(u: &str) -> bool {
-    u.contains("gemini.google.com/share/")
+    u.contains("gemini.google.com/share/") || u.contains("share.gemini.google/")
 }
 
 fn parse_tags(raw: &str) -> Vec<String> {
@@ -1862,7 +1862,7 @@ WHERE id=?1
 SELECT id, url, title
 FROM links
 WHERE TRIM(body_fetched_at) = ''
-  AND url LIKE '%gemini.google.com/share/%'
+  AND (url LIKE '%gemini.google.com/share/%' OR url LIKE '%share.gemini.google/%')
 ORDER BY id ASC
 LIMIT ?1
         "#,
@@ -1987,7 +1987,7 @@ FROM links
 WHERE TRIM(digest_fetched_at) = ''
   AND TRIM(body_fetched_at) <> ''
   AND body_status = 'ok'
-  AND url LIKE '%gemini.google.com/share/%'
+  AND (url LIKE '%gemini.google.com/share/%' OR url LIKE '%share.gemini.google/%')
 ORDER BY id ASC
 LIMIT ?1
         "#,

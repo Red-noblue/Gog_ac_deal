@@ -9,7 +9,8 @@ export const UNIVERSE_SCENE_PRESETS: Record<UniverseScenePresetId, { label: stri
     label: "默认",
     patch: {
       exposure: 1.15,
-      bloomStrength: 1.05,
+      bloomMode: "cheap",
+      bloomStrength: 0.0,
       bloomRadius: 0.3,
       bloomThreshold: 0.38,
       starBrightness: 1.0,
@@ -22,7 +23,8 @@ export const UNIVERSE_SCENE_PRESETS: Record<UniverseScenePresetId, { label: stri
     label: "深空(更暗)",
     patch: {
       exposure: 1.02,
-      bloomStrength: 0.9,
+      bloomMode: "cheap",
+      bloomStrength: 0.0,
       bloomRadius: 0.26,
       bloomThreshold: 0.44,
       starBrightness: 0.75,
@@ -35,7 +37,8 @@ export const UNIVERSE_SCENE_PRESETS: Record<UniverseScenePresetId, { label: stri
     label: "银河带(更明显)",
     patch: {
       exposure: 1.08,
-      bloomStrength: 0.98,
+      bloomMode: "cheap",
+      bloomStrength: 0.2,
       bloomRadius: 0.26,
       bloomThreshold: 0.42,
       starBrightness: 0.85,
@@ -48,7 +51,8 @@ export const UNIVERSE_SCENE_PRESETS: Record<UniverseScenePresetId, { label: stri
     label: "梦幻(强辉光)",
     patch: {
       exposure: 1.22,
-      bloomStrength: 1.45,
+      bloomMode: "unreal",
+      bloomStrength: 1.1,
       bloomRadius: 0.42,
       bloomThreshold: 0.32,
       starBrightness: 1.05,
@@ -60,4 +64,3 @@ export const UNIVERSE_SCENE_PRESETS: Record<UniverseScenePresetId, { label: stri
 };
 
 export const UNIVERSE_SCENE_PRESET_ORDER: UniverseScenePresetId[] = ["default", "deep_space", "milky_way", "dream"];
-

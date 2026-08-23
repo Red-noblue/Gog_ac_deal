@@ -1,9 +1,11 @@
 // VectorView: Qdrant（本地/远程）配置 + 语义索引维护（V1）
 
 import { useEffect, useMemo, useState } from "react";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { getCurrentWebviewWindow, WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { isTauri } from "@tauri-apps/api/core";
 import { asErrorMessage } from "../lib/errors";
 import { api } from "../lib/tauri";
+import { IconCheck } from "../components/icons";
 import type { AiSettings, AiStatus, BootstrapResponse, QdrantSettings, QdrantStatus } from "../lib/types";
 
 export function VectorView(props: { embedded?: boolean } = {}) {
@@ -16,20 +18,17 @@ export function VectorView(props: { embedded?: boolean } = {}) {
   const [cfg, setCfg] = useState<QdrantSettings | null>(null);
   const [qStatus, setQStatus] = useState<QdrantStatus | null>(null);
   const [aiCfg, setAiCfg] = useState<AiSettings | null>(null);
+  const [savedAiCfg, setSavedAiCfg] = useState<AiSettings | null>(null);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
 
   const [indexLibId, setIndexLibId] = useState<string>("");
-  const [secretsOpen, setSecretsOpen] = useState(false);
-  const [secretsDraft, setSecretsDraft] = useState("");
-  const [secretsPath, setSecretsPath] = useState("");
-  const [secretsDirty, setSecretsDirty] = useState(false);
-  const [loadingSecrets, setLoadingSecrets] = useState(false);
 
   async function refreshBootstrap() {
     const b = await api.bootstrap();
     setBoot(b);
     setCfg((prev) => prev ?? b.qdrant);
     setAiCfg((prev) => prev ?? b.ai);
+    setSavedAiCfg((prev) => prev ?? b.ai);
     setIndexLibId((prev) => {
       if (prev && b.libraries.some((l) => l.id === prev)) return prev;
       if (b.defaultLibraryId) return b.defaultLibraryId;
@@ -60,6 +59,13 @@ export function VectorView(props: { embedded?: boolean } = {}) {
   const canInstall = !busy;
   const canStart = !busy && mode === "local";
   const canStop = !busy && mode === "local";
+
+  const aiConfigChanged = useMemo(() => {
+    if (!aiCfg || !savedAiCfg) return false;
+    return aiCfg.embedProvider !== savedAiCfg.embedProvider ||
+      aiCfg.bigmodelEmbedModel !== savedAiCfg.bigmodelEmbedModel ||
+      aiCfg.geminiEmbedModel !== savedAiCfg.geminiEmbedModel;
+  }, [aiCfg, savedAiCfg]);
 
   const selectedLibName = useMemo(() => {
     const id = indexLibId;
@@ -99,7 +105,8 @@ export function VectorView(props: { embedded?: boolean } = {}) {
         bigmodelEmbedModel: aiCfg.bigmodelEmbedModel,
         geminiEmbedModel: aiCfg.geminiEmbedModel,
       });
-      setStatusText("已保存 AI 设置");
+      setSavedAiCfg({ ...aiCfg });
+      setStatusText("已保存并刷新 AI 状态");
       await refreshBootstrap();
       await refreshAiStatus();
     } catch (e) {
@@ -174,37 +181,24 @@ export function VectorView(props: { embedded?: boolean } = {}) {
     }
   }
 
-  async function loadSecretsIntoEditor() {
-    setLoadingSecrets(true);
-    setErr("");
-    try {
-      const r = await api.aiSecretsRead();
-      setSecretsDraft(r.content || "");
-      setSecretsPath(r.path || "");
-      setSecretsDirty(false);
-      setStatusText("已加载 secrets");
-      await refreshAiStatus();
-    } catch (e) {
-      setErr(asErrorMessage(e));
-    } finally {
-      setLoadingSecrets(false);
+  function openAiKeysPage() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("view", "ai_keys");
+    if (!isTauri()) {
+      window.open(url.toString(), "zys-ai-keys", "noopener,noreferrer");
+      return;
     }
-  }
-
-  async function saveSecretsFromEditor() {
-    setLoadingSecrets(true);
-    setErr("");
-    try {
-      const p = await api.aiSecretsWrite(secretsDraft);
-      setSecretsPath(p);
-      setSecretsDirty(false);
-      setStatusText("已保存 secrets");
-      await refreshAiStatus();
-    } catch (e) {
-      setErr(asErrorMessage(e));
-    } finally {
-      setLoadingSecrets(false);
-    }
+    const label = `ai-keys-${Date.now()}`;
+    const win = new WebviewWindow(label, {
+      url: url.toString(),
+      title: "AI 服务与密钥",
+      width: 980,
+      height: 760,
+      minWidth: 760,
+      minHeight: 620,
+      resizable: true,
+    });
+    void win;
   }
 
   // ESC 关闭窗口
@@ -225,7 +219,7 @@ export function VectorView(props: { embedded?: boolean } = {}) {
   }, [embedded]);
 
   return (
-    <div className={embedded ? "app app-embedded license-only" : "app license-only"}>
+    <div className={embedded ? "app app-embedded license-only vector-settings-page" : "app license-only vector-settings-page"}>
       <header className="topbar">
         <div className="topbar-title">向量设置</div>
         <div className="topbar-search">
@@ -251,9 +245,10 @@ export function VectorView(props: { embedded?: boolean } = {}) {
         </div>
       </header>
 
-      <div className="license-only-body">
+      <div className="license-only-body vector-settings-body">
         <section className="panel">
-          <div className="panel-title">Qdrant</div>
+          <div className="panel-title">向量数据库：Qdrant</div>
+          <div className="small vector-pipeline-note">Embedding 负责生成向量，Qdrant 负责保存和搜索向量。两者共同组成语义检索链路。</div>
           {!cfg ? <div className="empty">加载中…</div> : null}
           {cfg ? (
             <>
@@ -344,7 +339,8 @@ export function VectorView(props: { embedded?: boolean } = {}) {
         </section>
 
         <section className="panel">
-          <div className="panel-title">Embedding / 语义检索</div>
+          <div className="panel-title">向量模型：Embedding</div>
+          <div className="small vector-pipeline-flow">文本 → Embedding 模型 → 向量 → Qdrant → 相似度检索</div>
           {!aiCfg ? <div className="empty">加载中…</div> : null}
           {aiCfg ? (
             <>
@@ -430,11 +426,14 @@ export function VectorView(props: { embedded?: boolean } = {}) {
               ) : null}
 
               <div className="row">
-                <button className="btn-secondary" disabled={busy} onClick={onSaveAi}>
-                  保存 AI 设置
-                </button>
-                <button className="btn-secondary" disabled={busy} onClick={() => refreshAiStatus()}>
-                  刷新 AI 状态
+                <button
+                  className="btn-secondary iconbtn"
+                  disabled={busy || !aiConfigChanged}
+                  onClick={onSaveAi}
+                  aria-label="保存并刷新 AI 状态"
+                  title="保存并刷新 AI 状态"
+                >
+                  <IconCheck size={18} />
                 </button>
               </div>
 
@@ -444,19 +443,15 @@ export function VectorView(props: { embedded?: boolean } = {}) {
               <div className="small">
                 secrets 路径：<span className="mono">{aiStatus?.secretsPath || "-"}</span>
               </div>
-              <div className="small">提示：密钥默认读取 secrets/ai.secrets.local.json（项目内，已被 .gitignore 排除）。</div>
+              <div className="small">BigModel/Gemini 的 Key 和服务地址在独立的 AI 配置页管理。</div>
               <div className="row">
                 <button
                   className="btn-secondary"
                   disabled={busy}
-                  onClick={async () => {
-                    setSecretsOpen(true);
-                    // Lazy-load to avoid showing secrets unless user asks.
-                    await loadSecretsIntoEditor();
-                  }}
-                  title="在应用内编辑 secrets 文件（不会上传；仅保存在本机）"
+                  onClick={openAiKeysPage}
+                  title="配置 BigModel/Gemini 的 Key 和服务地址"
                 >
-                  编辑密钥
+                  配置 AI Key 与服务
                 </button>
               </div>
             </>
@@ -502,54 +497,6 @@ export function VectorView(props: { embedded?: boolean } = {}) {
         </section>
       </div>
 
-      {secretsOpen ? (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(e) => {
-            // Click outside to close
-            if (e.target !== e.currentTarget) return;
-            setSecretsOpen(false);
-          }}
-        >
-          <div className="modal" style={{ width: 920, maxWidth: "92vw" }}>
-            <div className="modal-title">AI 密钥（secrets）</div>
-            <div className="small">
-              说明：这里编辑的是本机 secrets 文件（JSON）。不会上传/不会写入库文件；请自行保管。
-              <br />
-              保存后可回到【批量设置】点击“刷新 API / 测试 API”。
-            </div>
-            <div style={{ height: 8 }} />
-            <div className="small">
-              文件：<span className="mono">{secretsPath || "-"}</span>
-              {secretsDirty ? <span className="pill pill-warn" style={{ marginLeft: 8 }}>未保存</span> : null}
-            </div>
-            <div style={{ height: 8 }} />
-            <textarea
-              value={secretsDraft}
-              onChange={(e) => {
-                setSecretsDraft(e.currentTarget.value);
-                setSecretsDirty(true);
-              }}
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="off"
-              style={{ width: "100%", height: 420, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" }}
-              disabled={loadingSecrets}
-            />
-            <div className="modal-actions">
-              <button className="modal-cancel" disabled={loadingSecrets} onClick={() => setSecretsOpen(false)}>
-                关闭
-              </button>
-              <button className="btn-secondary" disabled={loadingSecrets} onClick={loadSecretsIntoEditor}>
-                重新加载
-              </button>
-              <button className="modal-ok" disabled={loadingSecrets || !secretsDirty} onClick={saveSecretsFromEditor}>
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -1901,6 +1901,73 @@ export function UniverseView(props: { embedded?: boolean; libraryIds?: string[];
                       提示：更激进=阈值更高；更温和=阈值更低（推荐先配合 CPU 预算使用）。
                     </span>
                   </div>
+                  <div className="universe-hud-row">
+                    <label className="universe-hud-label" title="核心点=星/丝状发光/对话点：限制 zoom in 时点不会变成大光球（更易定位与交互）。">
+                      核心Max(px)
+                      <input
+                        type="number"
+                        min={2}
+                        max={80}
+                        step={1}
+                        value={cfg.coreMaxPointSize}
+                        onChange={(e) => {
+                          const raw = Number(e.currentTarget.value);
+                          if (!Number.isFinite(raw)) return;
+                          engineRef.current?.setConfig({ coreMaxPointSize: clamp(raw, 2, 80) });
+                          setCfg(engineRef.current?.getConfig() ?? cfg);
+                        }}
+                      />
+                    </label>
+                    <label className="universe-hud-label" title="核心点距离缩放：越大，近处点增长越快（更“光球”）；越小更锐利。">
+                      核心Dist
+                      <input
+                        type="number"
+                        min={80}
+                        max={900}
+                        step={10}
+                        value={cfg.coreDistScale}
+                        onChange={(e) => {
+                          const raw = Number(e.currentTarget.value);
+                          if (!Number.isFinite(raw)) return;
+                          engineRef.current?.setConfig({ coreDistScale: clamp(raw, 80, 900) });
+                          setCfg(engineRef.current?.getConfig() ?? cfg);
+                        }}
+                      />
+                    </label>
+                    <label className="universe-hud-label" title="雾点=haze/dust：越大越柔但更吃 fill-rate；越小越省。">
+                      雾Max(px)
+                      <input
+                        type="number"
+                        min={4}
+                        max={160}
+                        step={1}
+                        value={cfg.fogMaxPointSize}
+                        onChange={(e) => {
+                          const raw = Number(e.currentTarget.value);
+                          if (!Number.isFinite(raw)) return;
+                          engineRef.current?.setConfig({ fogMaxPointSize: clamp(raw, 4, 160) });
+                          setCfg(engineRef.current?.getConfig() ?? cfg);
+                        }}
+                      />
+                    </label>
+                    <label className="universe-hud-label" title="雾点距离缩放：越大雾越“厚”，也更吃性能。">
+                      雾Dist
+                      <input
+                        type="number"
+                        min={80}
+                        max={1600}
+                        step={10}
+                        value={cfg.fogDistScale}
+                        onChange={(e) => {
+                          const raw = Number(e.currentTarget.value);
+                          if (!Number.isFinite(raw)) return;
+                          engineRef.current?.setConfig({ fogDistScale: clamp(raw, 80, 1600) });
+                          setCfg(engineRef.current?.getConfig() ?? cfg);
+                        }}
+                      />
+                    </label>
+                    <span className="universe-hud-meta">提示：未来“点=对话”交互通常建议核心Max更小。</span>
+                  </div>
                   {cacheErr ? (
                     <div className="universe-hud-row">
                       <span className="universe-hud-meta" style={{ color: "#ffb4b4" }}>

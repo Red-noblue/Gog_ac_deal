@@ -1,7 +1,9 @@
-// BulkSettingsView: 批量相关设置（批量打开 / 批量导出 / 批量摘要 Provider 池与体检）
+// 本页面集中管理批量打开、批量导出、批量摘要与高级搜索设置。
 
-import { useEffect, useMemo, useState } from "react";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWebviewWindow, WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { isTauri } from "@tauri-apps/api/core";
+import { IconActivity, IconChevronRight, IconInfo, IconRefresh, IconSettings } from "../components/icons";
 import type {
   BootstrapResponse,
   DetectedBrowser,
@@ -58,6 +60,7 @@ export function BulkSettingsView() {
 
   const [summarizeProviders, setSummarizeProviders] = useState<SummarizeProviderInfo[]>([]);
   const [loadingSummarizeProviders, setLoadingSummarizeProviders] = useState(false);
+  const providerSelectAllRef = useRef<HTMLInputElement | null>(null);
 
   const [summarizeSmoke, setSummarizeSmoke] = useState<Record<string, SummarizeProviderSmokeItem>>({});
   const [loadingSummarizeSmoke, setLoadingSummarizeSmoke] = useState(false);
@@ -72,6 +75,11 @@ export function BulkSettingsView() {
   const [meiliStarting, setMeiliStarting] = useState(false);
   const [meiliStopping, setMeiliStopping] = useState(false);
   const [meiliMsg, setMeiliMsg] = useState("");
+
+  const [profileInfoOpen, setProfileInfoOpen] = useState(false);
+  const [profileInfoPinned, setProfileInfoPinned] = useState(false);
+  const profileInfoRef = useRef<HTMLSpanElement | null>(null);
+  const profileInfoCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Model picker (per-provider override).
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -141,6 +149,21 @@ export function BulkSettingsView() {
     digestPrefsDraft,
   ]);
 
+  const selectedProviderCount = useMemo(() => {
+    const available = new Set(summarizeProviders.map((provider) => provider.id));
+    return digestPrefsDraft.providerIds.filter((id) => available.has(id)).length;
+  }, [digestPrefsDraft.providerIds, summarizeProviders]);
+
+  const allProvidersSelected =
+    summarizeProviders.length > 0 && selectedProviderCount === summarizeProviders.length;
+  const someProvidersSelected = selectedProviderCount > 0 && !allProvidersSelected;
+
+  useEffect(() => {
+    if (providerSelectAllRef.current) {
+      providerSelectAllRef.current.indeterminate = someProvidersSelected;
+    }
+  }, [someProvidersSelected]);
+
   function openProviderModelPicker(p: SummarizeProviderInfo) {
     setModelPickerProvider(p);
     setModelPickerDraft(p.model || "");
@@ -171,6 +194,61 @@ export function BulkSettingsView() {
     }
   }
 
+  async function refreshSummarizeProviders() {
+    setLoadingSummarizeProviders(true);
+    setErr("");
+    try {
+      const list = await api.aiSummarizeProviders();
+      setSummarizeProviders(list);
+      setSummarizeSmoke({});
+      setSmokeSummary("");
+      setStatus(`已加载 ${list.length} 个摘要 API`);
+    } catch (e) {
+      setErr(asErrorMessage(e));
+    } finally {
+      setLoadingSummarizeProviders(false);
+    }
+  }
+
+  async function testSummarizeProviders() {
+    setLoadingSummarizeSmoke(true);
+    setErr("");
+    setSmokeSummary("");
+    try {
+      const startedAt = Date.now();
+      const list = await api.aiSummarizeProvidersSmoke();
+      const nextSmoke: Record<string, SummarizeProviderSmokeItem> = {};
+      for (const item of list) nextSmoke[item.id] = item;
+      setSummarizeSmoke(nextSmoke);
+      const availableCount = list.filter((item) => item.ok).length;
+      setSmokeSummary(`可用 ${availableCount}/${list.length} · ${Date.now() - startedAt}ms`);
+      setStatus(`API 检测完成：可用 ${availableCount} / ${list.length}`);
+    } catch (e) {
+      setErr(asErrorMessage(e));
+    } finally {
+      setLoadingSummarizeSmoke(false);
+    }
+  }
+
+  function openAiKeysPage() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("view", "ai_keys");
+    if (!isTauri()) {
+      window.open(url.toString(), "zys-ai-keys", "noopener,noreferrer");
+      return;
+    }
+    const child = new WebviewWindow(`ai-keys-${Date.now()}`, {
+      url: url.toString(),
+      title: "AI 服务与密钥",
+      width: 860,
+      height: 720,
+      minWidth: 720,
+      minHeight: 600,
+      resizable: true,
+    });
+    child.once("tauri://error", (event) => setErr(`打开 AI 服务与密钥失败：${asErrorMessage(event)}`));
+  }
+
   useEffect(() => {
     refreshBootstrap().catch((e) => setErr(asErrorMessage(e)));
     refreshMeiliStatus().catch(() => {});
@@ -188,12 +266,70 @@ export function BulkSettingsView() {
       .finally(() => setLoadingSummarizeProviders(false));
   }, []);
 
-  // ESC closes this window.
+  useEffect(() => {
+    return () => {
+      if (profileInfoCloseTimer.current) clearTimeout(profileInfoCloseTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!profileInfoOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (profileInfoRef.current?.contains(e.target as Node)) return;
+      setProfileInfoOpen(false);
+      setProfileInfoPinned(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [profileInfoOpen]);
+
+  function cancelProfileInfoClose() {
+    if (!profileInfoCloseTimer.current) return;
+    clearTimeout(profileInfoCloseTimer.current);
+    profileInfoCloseTimer.current = null;
+  }
+
+  function showProfileInfo() {
+    cancelProfileInfoClose();
+    setProfileInfoOpen(true);
+  }
+
+  function scheduleProfileInfoClose() {
+    cancelProfileInfoClose();
+    if (profileInfoPinned) return;
+    profileInfoCloseTimer.current = setTimeout(() => {
+      setProfileInfoOpen(false);
+      profileInfoCloseTimer.current = null;
+    }, 150);
+  }
+
+  function toggleProfileInfo() {
+    cancelProfileInfoClose();
+    if (profileInfoPinned) {
+      setProfileInfoPinned(false);
+      setProfileInfoOpen(false);
+      return;
+    }
+    setProfileInfoPinned(true);
+    setProfileInfoOpen(true);
+  }
+
+  // 按 Esc 时，先关闭当前子层，再关闭批量设置窗口。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
+      if (modelPickerOpen) {
+        if (!modelPickerLoading) setModelPickerOpen(false);
+        return;
+      }
+      if (profileInfoOpen) {
+        cancelProfileInfoClose();
+        setProfileInfoOpen(false);
+        setProfileInfoPinned(false);
+        return;
+      }
       try {
         win.close();
       } catch {
@@ -202,7 +338,7 @@ export function BulkSettingsView() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [win]);
+  }, [modelPickerLoading, modelPickerOpen, profileInfoOpen, win]);
 
   // 自适应探测（启动时拉一次状态，并监听后端实时推送）。
   useEffect(() => {
@@ -232,29 +368,16 @@ export function BulkSettingsView() {
   }, [win]);
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="topbar-title">批量设置</div>
-        <div className="topbar-search" style={{ justifyContent: "flex-end", gap: 10 }}>
-          {dirty ? <span className="pill pill-warn">未保存</span> : <span className="pill pill-ok">已保存</span>}
-          <button
-            className="btn-secondary"
-            onClick={() => {
-              try {
-                win.close();
-              } catch {
-                // ignore
-              }
-            }}
-          >
-            关闭
-          </button>
+    <div className="app utility-page utility-page-bulk">
+      <header className="topbar bulk-settings-toolbar" aria-label="批量设置状态">
+        <div className="topbar-search">
+          {dirty ? <span className="pill pill-warn">未保存</span> : null}
         </div>
       </header>
 
-      <div className="workspace" style={{ gridTemplateColumns: "1fr", padding: 12 }}>
+      <div className="workspace bulk-settings-body" style={{ gridTemplateColumns: "1fr", padding: 12 }}>
         <section className="col col-left" style={{ minWidth: 0 }}>
-          <div className="panel">
+          <div className="panel bulk-settings-section bulk-settings-open">
             <div className="panel-title">批量打开：外置浏览器</div>
             <div className="small">说明：批量打开会尽量“同一窗口多标签页”。</div>
             <div style={{ height: 10 }} />
@@ -338,7 +461,42 @@ export function BulkSettingsView() {
               if (!picked || !picked.supportsProfiles) return null;
               return (
                 <div className="field">
-                  <div className="field-label">Chrome/Chromium Profile</div>
+                  <div className="field-label bulk-settings-profile-label">
+                    <span>Chrome/Chromium Profile</span>
+                    <span
+                      ref={profileInfoRef}
+                      className="bulk-settings-profile-info"
+                      onMouseEnter={showProfileInfo}
+                      onMouseLeave={scheduleProfileInfoClose}
+                      onFocusCapture={showProfileInfo}
+                      onBlurCapture={(e) => {
+                        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                        scheduleProfileInfoClose();
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="bulk-settings-profile-info-trigger"
+                        aria-label="查看浏览器 Profile 说明"
+                        aria-expanded={profileInfoOpen}
+                        aria-describedby={profileInfoOpen ? "bulk-settings-profile-info-content" : undefined}
+                        onClick={toggleProfileInfo}
+                      >
+                        <IconInfo size={15} aria-hidden="true" />
+                      </button>
+                      {profileInfoOpen ? (
+                        <span
+                          id="bulk-settings-profile-info-content"
+                          className="bulk-settings-profile-info-popover"
+                          role="tooltip"
+                        >
+                          浏览器 Profile 会分别保存 Cookie 和 Google 登录状态。URL 本身不能直接指定某个 Google
+                          账号。若要让批量链接使用指定账号打开，请先在不同浏览器 Profile 中登录对应账号，再在这里选择相应
+                          Profile。本设置只影响批量打开。
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
                   <select
                     value={bulkOpenPrefsDraft.externalProfileDirectory || ""}
                     disabled={busy}
@@ -354,19 +512,13 @@ export function BulkSettingsView() {
                       </option>
                     ))}
                   </select>
-                  <div className="small" style={{ marginTop: 6 }}>
-                    说明：URL 本身不能直接指定 Google 账号；要实现“指定账号打开”，请把不同账号登录在不同浏览器 Profile 里，然后在这里选择 Profile。
-                  </div>
                 </div>
               );
             })()}
 
-            <div className="small" style={{ marginTop: 6 }}>
-              当前：{bulkOpenPrefsSummary(bulkOpenPrefsDraft)}
-            </div>
           </div>
 
-          <div className="panel">
+          <div className="panel bulk-settings-section bulk-settings-export">
             <div className="panel-title">批量导出</div>
             <div className="field">
               <div className="field-label">文件标识（label）</div>
@@ -485,282 +637,351 @@ export function BulkSettingsView() {
             </div>
           </div>
 
-          <div className="panel">
-            <div className="panel-title">批量摘要</div>
-            <div className="small">
-              说明：这里配置“生成摘要”的 API 池（可多选）与并发数。摘要输出难度低，适合用多 API 并行提速；但仍可能受账号/IP 限流影响。
-            </div>
-            <div style={{ height: 10 }} />
-
-            <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <div className="field inline" style={{ margin: 0 }}>
-                <div className="field-label">并发</div>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={digestPrefsDraft.maxConcurrency}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const n = Number(e.currentTarget.value || "0");
-                    setDigestPrefsDraft({ ...digestPrefsDraft, maxConcurrency: Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0 });
-                  }}
-                  title="0 表示自动（按可用 API 数 + 网络 Profile 的 maxConcurrency）"
-                />
-              </div>
-
-              <button
-                className="btn-secondary"
-                disabled={busy || loadingSummarizeProviders}
-                onClick={async () => {
-                  setLoadingSummarizeProviders(true);
-                  setErr("");
-                  try {
-                    const list = await api.aiSummarizeProviders();
-                    setSummarizeProviders(list);
-                    setSummarizeSmoke({});
-                    setSmokeSummary("");
-                    setStatus(`已加载 ${list.length} 个摘要 API`);
-                  } catch (e2) {
-                    setErr(asErrorMessage(e2));
-                  } finally {
-                    setLoadingSummarizeProviders(false);
-                  }
-                }}
-                title="从 secrets/ai.secrets.local.json 读取摘要 API 列表"
-              >
-                {loadingSummarizeProviders ? "加载中…" : "刷新 API"}
-                {loadingSummarizeProviders ? <span className="spinner" style={{ marginLeft: 6 }} /> : null}
-              </button>
-
-              <button
-                className="btn-secondary"
-                disabled={busy || loadingSummarizeSmoke || summarizeProviders.length === 0}
-                onClick={async () => {
-                  setLoadingSummarizeSmoke(true);
-                  setErr("");
-                  setSmokeSummary("");
-                  try {
-                    const t0 = Date.now();
-                    const list = await api.aiSummarizeProvidersSmoke();
-                    const map: Record<string, SummarizeProviderSmokeItem> = {};
-                    for (const it of list) map[it.id] = it;
-                    setSummarizeSmoke(map);
-                    const okN = list.filter((x) => x.ok).length;
-                    setSmokeSummary(`OK ${okN}/${list.length} · ${Date.now() - t0}ms`);
-                    setStatus(`API 测试完成：OK ${okN} / ${list.length}`);
-                  } catch (e2) {
-                    setErr(asErrorMessage(e2));
-                  } finally {
-                    setLoadingSummarizeSmoke(false);
-                  }
-                }}
-                title="对每个摘要 API 进行一次最小探测（ping），用于判断是否可用/是否限流。"
-              >
-                测试 API
-                {loadingSummarizeSmoke ? <span className="spinner" style={{ marginLeft: 6 }} /> : null}
-              </button>
-
-              {smokeSummary ? <span className="pill">{smokeSummary}</span> : null}
-            </div>
-
-            <div className="small" style={{ marginTop: 6 }}>
-              当前：{digestPrefsSummary(digestPrefsDraft)}（API 不勾选=默认用全部可用）
-            </div>
-            <div style={{ height: 8 }} />
-
-            {summarizeProviders.length === 0 ? (
-              <div className="small">
-                未检测到可用摘要 API。请检查：
-                <br />- secrets/ai.secrets.local.json（bigmodel.apiKeys / openaiCompat 等）
-                <br />
-                然后点“刷新 API”。
-              </div>
-            ) : (
-              <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
-                {summarizeProviders.map((p) => {
-                  const checked = digestPrefsDraft.providerIds.includes(p.id);
-                  const smoke = summarizeSmoke[p.id];
-                  const pill = smoke ? (
-                    <span
-                      className={smoke.ok ? "pill pill-ok" : "pill pill-err"}
-                      style={{ marginLeft: 6 }}
-                      title={
-                        smoke.ok
-                          ? `OK | ${smoke.elapsedMs}ms | 建议 minIntervalMs=${smoke.suggestMinIntervalMs}`
-                          : `${smoke.errClass} | ${smoke.elapsedMs}ms | 建议 minIntervalMs=${smoke.suggestMinIntervalMs} | ${smoke.err || "未知错误"}`
-                      }
-                    >
-                      {smoke.ok ? `OK ${smoke.elapsedMs}ms` : `FAIL ${smoke.errClass}·${smoke.suggestMinIntervalMs}ms`}
+          <div className="panel bulk-settings-section bulk-settings-digest">
+            <div className="bulk-digest-header">
+              <div className="bulk-digest-heading">
+                <div className="bulk-digest-title-row">
+                  <div className="panel-title">批量摘要</div>
+                  <span className="bulk-digest-inline-info bulk-digest-title-info">
+                    <button type="button" className="bulk-digest-info-trigger" aria-label="查看批量摘要说明">
+                      <IconInfo size={15} aria-hidden="true" />
+                    </button>
+                    <span className="bulk-digest-info-popover" role="tooltip">
+                      选择摘要 API，并配置任务的执行速度与稳定性。
                     </span>
-                  ) : null;
-                  return (
-                    <label key={p.id} className="toggle" title={`${p.kind} | ${p.baseUrl} | ${p.model}`}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={busy}
-                        onChange={(e) => {
-                          const next = new Set(digestPrefsDraft.providerIds);
-                          if (e.currentTarget.checked) next.add(p.id);
-                          else next.delete(p.id);
-                          setDigestPrefsDraft({ ...digestPrefsDraft, providerIds: Array.from(next) });
-                        }}
-                      />
-                      {p.name}
-                      <button
-                        className="linkbtn"
-                        type="button"
-                        disabled={busy}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openProviderModelPicker(p);
-                        }}
-                        title="选择/覆盖该 Provider 的默认模型（不改 key）"
-                      >
-                        模型…
-                      </button>
-                      {pill}
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-
-            <div style={{ height: 10 }} />
-            <div className="field" style={{ margin: 0 }}>
-              <div className="field-label">自适应限流（记忆）</div>
-              <div className="small">说明：运行中会自动对 429/timeout 做 backoff；“记忆”表示把探测到的合适间隔保存下来，下次批量更稳。</div>
-              <div style={{ height: 8 }} />
-              <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <label className="toggle">
-                  <input
-                    type="checkbox"
-                    checked={autoTuneDraft.enabled}
-                    disabled={busy}
-                    onChange={(e) => setAutoTuneDraft((prev) => ({ ...prev, enabled: e.currentTarget.checked }))}
-                  />
-                  开启（推荐）
-                </label>
-                <div className="field inline" style={{ margin: 0 }}>
-                  <div className="field-label">范围</div>
-                  <select
-                    value={autoTuneDraft.mode}
-                    disabled={busy || !autoTuneDraft.enabled}
-                    onChange={(e) => {
-                      const v = e.currentTarget.value as any;
-                      setAutoTuneDraft((prev) => ({ ...prev, mode: v }));
-                    }}
-                  >
-                    <option value="all">全部 Provider</option>
-                    <option value="allowlist">仅指定 Provider</option>
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ height: 8 }} />
-              <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || !autoTuneDraft.enabled || (autotuneStatus?.running ?? false) || summarizeProviders.length === 0}
-                  onClick={async () => {
-                    setErr("");
-                    setStatus("");
-                    setAutotuneOpen(true);
-                    try {
-                      // 使用“当前草稿”的范围设置启动（避免用户没点“保存”导致只探测到旧 allowlist）。
-                      const tuneIds =
-                        autoTuneDraft.enabled && autoTuneDraft.mode === "allowlist" ? autoTuneDraft.providerIds : [];
-                      await api.aiSetConfig({ summarizeAutoTuneEnabled: autoTuneDraft.enabled, summarizeAutoTuneProviderIds: tuneIds });
-
-                      const st = await api.aiSummarizeAutotuneStart();
-                      setAutotuneStatus(st);
-                      setStatus("已启动自适应探测");
-                    } catch (e2) {
-                      setErr(asErrorMessage(e2));
-                    }
-                  }}
-                  title="主动跑一遍探测，自动找到更稳的 minIntervalMs，并写入“记忆”。"
-                >
-                  启动自适应
-                  {autotuneStatus?.running ? <span className="spinner" style={{ marginLeft: 6 }} /> : null}
-                </button>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || !(autotuneStatus?.running ?? false)}
-                  onClick={async () => {
-                    setErr("");
-                    try {
-                      const st = await api.aiSummarizeAutotuneStop();
-                      setAutotuneStatus(st);
-                    } catch (e2) {
-                      setErr(asErrorMessage(e2));
-                    }
-                  }}
-                  title="停止自适应探测"
-                >
-                  停止
-                </button>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || !autotuneStatus}
-                  onClick={() => setAutotuneOpen(true)}
-                  title="查看自适应探测的进度/结果"
-                >
-                  查看…
-                </button>
-                {autotuneStatus ? (
-                  <span className="pill" title={autotuneStatus.message || ""}>
-                    {autotuneStatus.running
-                      ? `进行中 ${autotuneStatus.done}/${autotuneStatus.queued}`
-                      : autotuneStatus.finishedAt
-                        ? `上次完成：${autotuneStatus.done}/${autotuneStatus.queued}`
-                        : `未运行`}
                   </span>
-                ) : null}
-              </div>
-              {autotuneStatus?.message ? (
-                <div className="small" style={{ marginTop: 6 }}>
-                  {autotuneStatus.message}
                 </div>
-              ) : null}
+              </div>
+              <div className="bulk-digest-header-actions">
+                <span className="pill">API {summarizeProviders.length}</span>
+                <span className="pill">
+                  {digestPrefsDraft.providerIds.length === 0 ? "默认池：全部可用" : `已选择 ${selectedProviderCount}`}
+                </span>
+                {smokeSummary ? <span className="pill">{smokeSummary}</span> : null}
+              </div>
+            </div>
 
-              {autoTuneDraft.enabled && autoTuneDraft.mode === "allowlist" ? (
-                <div style={{ marginTop: 8 }}>
-                  <div className="small">提示：这里按 providerId 粒度控制（对 BigModel/Gemini/Cloudflare 的多 key，等价于“按 key”）。</div>
-                  <div style={{ height: 8 }} />
-                  <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
-                    {summarizeProviders.map((p) => {
-                      const on = autoTuneDraft.providerIds.includes(p.id);
+            <div className="bulk-digest-layout">
+              <section className="bulk-digest-provider-section" aria-labelledby="bulk-digest-provider-title">
+                <div className="bulk-digest-subheading">
+                  <span id="bulk-digest-provider-title">API 池</span>
+                  <span className="small">模型和检测结果按 API 独立显示</span>
+                </div>
+
+                {summarizeProviders.length === 0 ? (
+                  <div className="bulk-digest-empty small">
+                    未发现摘要 API。请先在 AI 密钥设置中配置服务，然后刷新列表。
+                  </div>
+                ) : (
+                  <div className="bulk-digest-provider-list">
+                    <div className="bulk-digest-provider-head">
+                      <span className="bulk-digest-select-cell">
+                        <input
+                          ref={providerSelectAllRef}
+                          type="checkbox"
+                          checked={allProvidersSelected}
+                          disabled={busy}
+                          onChange={(e) => {
+                            setDigestPrefsDraft({
+                              ...digestPrefsDraft,
+                              providerIds: e.currentTarget.checked ? summarizeProviders.map((provider) => provider.id) : [],
+                            });
+                          }}
+                          aria-label="全选摘要 API"
+                          title="全选摘要 API"
+                        />
+                      </span>
+                      <span>API</span>
+                      <span>当前模型</span>
+                      <span>状态</span>
+                    </div>
+
+                    {summarizeProviders.map((provider) => {
+                      const checked = digestPrefsDraft.providerIds.includes(provider.id);
+                      const smoke = summarizeSmoke[provider.id];
+                      const smokeTitle = !smoke
+                        ? "尚未检测"
+                        : smoke.ok
+                          ? `可用 | ${smoke.elapsedMs}ms | 建议请求间隔 ${smoke.suggestMinIntervalMs}ms`
+                          : `${smoke.errClass || "检测失败"} | ${smoke.elapsedMs}ms | 建议请求间隔 ${smoke.suggestMinIntervalMs}ms | ${smoke.err || "未知错误"}`;
                       return (
-                        <label key={`tune-${p.id}`} className="toggle" title={`tuning for ${p.id}`}>
-                          <input
-                            type="checkbox"
-                            checked={on}
+                        <div
+                          key={provider.id}
+                          className="bulk-digest-provider-row"
+                          title={`${provider.kind} | ${provider.baseUrl}`}
+                        >
+                          <span className="bulk-digest-select-cell">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={busy}
+                              onChange={(e) => {
+                                const next = new Set(digestPrefsDraft.providerIds);
+                                if (e.currentTarget.checked) next.add(provider.id);
+                                else next.delete(provider.id);
+                                setDigestPrefsDraft({ ...digestPrefsDraft, providerIds: Array.from(next) });
+                              }}
+                              aria-label={`选择 ${provider.name}`}
+                            />
+                          </span>
+                          <span className="bulk-digest-provider-name">{provider.name}</span>
+                          <button
+                            type="button"
+                            className="bulk-digest-model-button"
                             disabled={busy}
-                            onChange={(e) => {
-                              const next = new Set(autoTuneDraft.providerIds);
-                              if (e.currentTarget.checked) next.add(p.id);
-                              else next.delete(p.id);
-                              setAutoTuneDraft((prev) => ({ ...prev, providerIds: Array.from(next) }));
-                            }}
-                          />
-                          {p.name}
-                        </label>
+                            onClick={() => openProviderModelPicker(provider)}
+                            title={`选择 ${provider.name} 使用的模型`}
+                          >
+                            <span>{provider.model || "默认模型"}</span>
+                            <IconChevronRight size={14} aria-hidden="true" />
+                          </button>
+                          <span
+                            className={`bulk-digest-health ${!smoke ? "bulk-digest-health-unknown" : smoke.ok ? "bulk-digest-health-ok" : "bulk-digest-health-fail"}`}
+                            title={smokeTitle}
+                          >
+                            <span className="bulk-digest-health-dot" aria-hidden="true" />
+                            {!smoke ? "未检测" : smoke.ok ? `可用 ${smoke.elapsedMs}ms` : smoke.errClass || "失败"}
+                          </span>
+                        </div>
                       );
                     })}
                   </div>
-                </div>
-              ) : null}
-            </div>
+                )}
+              </section>
 
-            <div className="small" style={{ marginTop: 6 }}>
-              提示：如果频繁出现 429/1302，建议降低并发，或在【网络】把“AI 摘要/压缩”的 minIntervalMs 调大（比如 2000~5000）。
+              <section className="bulk-digest-strategy" aria-labelledby="bulk-digest-strategy-title">
+                <div className="bulk-digest-strategy-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary bulk-digest-config"
+                    disabled={busy}
+                    onClick={openAiKeysPage}
+                    title="打开 AI 服务与密钥页面，配置摘要 API 的地址、模型和密钥。"
+                  >
+                    <IconSettings size={15} aria-hidden="true" />
+                    配置服务
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary bulk-digest-refresh"
+                    disabled={busy || loadingSummarizeProviders}
+                    onClick={() => void refreshSummarizeProviders()}
+                    aria-label="刷新摘要 API"
+                    title="重新读取摘要 API 列表"
+                  >
+                    {loadingSummarizeProviders ? <span className="spinner" /> : <IconRefresh size={16} aria-hidden="true" />}
+                  </button>
+                  <div id="bulk-digest-strategy-title" className="bulk-digest-subheading">
+                    <span>执行策略</span>
+                    <span className="bulk-digest-inline-info">
+                      <button type="button" className="bulk-digest-info-trigger" aria-label="查看执行策略说明">
+                        <IconInfo size={15} aria-hidden="true" />
+                      </button>
+                      <span className="bulk-digest-info-popover" role="tooltip">
+                        频繁出现 429、1302 或超时时，可降低并发，或在网络设置中提高 AI 摘要的最小请求间隔。
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary bulk-digest-test"
+                    disabled={busy || loadingSummarizeSmoke || summarizeProviders.length === 0}
+                    onClick={() => void testSummarizeProviders()}
+                    title="检测全部摘要 API 的可用性和响应时间"
+                  >
+                    {loadingSummarizeSmoke ? <span className="spinner" /> : <IconActivity size={16} aria-hidden="true" />}
+                    {loadingSummarizeSmoke ? "检测中…" : "检测全部"}
+                  </button>
+                </div>
+
+                <div className="bulk-digest-strategy-block">
+                  <div className="bulk-digest-concurrency-line">
+                    <div className="field-label">并发方式</div>
+                    <div className="bulk-digest-segmented" role="group" aria-label="摘要并发方式">
+                      <button
+                        type="button"
+                        className={digestPrefsDraft.maxConcurrency <= 0 ? "bulk-digest-segment-active" : ""}
+                        disabled={busy}
+                        aria-pressed={digestPrefsDraft.maxConcurrency <= 0}
+                        aria-label="自动"
+                        aria-describedby="bulk-digest-auto-concurrency-tip"
+                        onClick={() => setDigestPrefsDraft({ ...digestPrefsDraft, maxConcurrency: 0 })}
+                      >
+                        自动
+                        <span id="bulk-digest-auto-concurrency-tip" className="bulk-digest-auto-tooltip" role="tooltip">
+                          自动模式会结合可用 API 数量和网络配置决定并发。
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={digestPrefsDraft.maxConcurrency > 0 ? "bulk-digest-segment-active" : ""}
+                        disabled={busy}
+                        aria-pressed={digestPrefsDraft.maxConcurrency > 0}
+                        onClick={() => setDigestPrefsDraft({ ...digestPrefsDraft, maxConcurrency: Math.max(1, digestPrefsDraft.maxConcurrency) })}
+                      >
+                        手动
+                      </button>
+                    </div>
+                    {digestPrefsDraft.maxConcurrency > 0 ? (
+                      <input
+                        className="bulk-digest-concurrency-input"
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={digestPrefsDraft.maxConcurrency}
+                        disabled={busy}
+                        aria-label="手动并发数"
+                        onChange={(e) => {
+                          const value = Number(e.currentTarget.value || "1");
+                          setDigestPrefsDraft({
+                            ...digestPrefsDraft,
+                            maxConcurrency: Number.isFinite(value) ? Math.min(50, Math.max(1, Math.floor(value))) : 1,
+                          });
+                        }}
+                        />
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="bulk-digest-strategy-divider" />
+
+                <div className="bulk-digest-autotune-heading">
+                  <div>
+                    <div className="bulk-digest-strategy-title">自动调节请求间隔</div>
+                    <div className="small">遇到限流或超时时自动放慢，并记住稳定间隔。</div>
+                  </div>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={autoTuneDraft.enabled}
+                      disabled={busy}
+                      onChange={(e) => setAutoTuneDraft((previous) => ({ ...previous, enabled: e.currentTarget.checked }))}
+                    />
+                    开启
+                  </label>
+                </div>
+
+                <details className="bulk-digest-advanced">
+                  <summary>请求间隔探测</summary>
+                  <div className="bulk-digest-advanced-body">
+                    <div className="field">
+                      <div className="field-label">探测范围</div>
+                      <div className="bulk-digest-range-buttons" role="group" aria-label="探测范围">
+                        <button
+                          type="button"
+                          className={autoTuneDraft.mode === "all" ? "bulk-digest-segment-active" : ""}
+                          disabled={busy || !autoTuneDraft.enabled}
+                          aria-pressed={autoTuneDraft.mode === "all"}
+                          onClick={() => setAutoTuneDraft((previous) => ({ ...previous, mode: "all" }))}
+                        >
+                          全部 API
+                        </button>
+                        <button
+                          type="button"
+                          className={autoTuneDraft.mode === "allowlist" ? "bulk-digest-segment-active" : ""}
+                          disabled={busy || !autoTuneDraft.enabled}
+                          aria-pressed={autoTuneDraft.mode === "allowlist"}
+                          onClick={() => setAutoTuneDraft((previous) => ({ ...previous, mode: "allowlist" }))}
+                        >
+                          仅指定 API
+                        </button>
+                      </div>
+                    </div>
+
+                    {autoTuneDraft.enabled && autoTuneDraft.mode === "allowlist" ? (
+                      <div className="bulk-digest-tune-list">
+                        {summarizeProviders.map((provider) => {
+                          const checked = autoTuneDraft.providerIds.includes(provider.id);
+                          return (
+                            <label key={`tune-${provider.id}`} className="toggle">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={busy}
+                                onChange={(e) => {
+                                  const next = new Set(autoTuneDraft.providerIds);
+                                  if (e.currentTarget.checked) next.add(provider.id);
+                                  else next.delete(provider.id);
+                                  setAutoTuneDraft((previous) => ({ ...previous, providerIds: Array.from(next) }));
+                                }}
+                              />
+                              {provider.name}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    <div className="row bulk-digest-advanced-actions">
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={busy || !autoTuneDraft.enabled || (autotuneStatus?.running ?? false) || summarizeProviders.length === 0}
+                        onClick={async () => {
+                          setErr("");
+                          setStatus("");
+                          setAutotuneOpen(true);
+                          try {
+                            const providerIds =
+                              autoTuneDraft.enabled && autoTuneDraft.mode === "allowlist" ? autoTuneDraft.providerIds : [];
+                            await api.aiSetConfig({
+                              summarizeAutoTuneEnabled: autoTuneDraft.enabled,
+                              summarizeAutoTuneProviderIds: providerIds,
+                            });
+                            const nextStatus = await api.aiSummarizeAutotuneStart();
+                            setAutotuneStatus(nextStatus);
+                            setStatus("已启动稳定性探测");
+                          } catch (e) {
+                            setErr(asErrorMessage(e));
+                          }
+                        }}
+                        title="探测并保存更稳定的请求间隔"
+                      >
+                        {autotuneStatus?.finishedAt ? "重新探测" : "开始探测"}
+                        {autotuneStatus?.running ? <span className="spinner" /> : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={busy || !(autotuneStatus?.running ?? false)}
+                        onClick={async () => {
+                          setErr("");
+                          try {
+                            setAutotuneStatus(await api.aiSummarizeAutotuneStop());
+                          } catch (e) {
+                            setErr(asErrorMessage(e));
+                          }
+                        }}
+                      >
+                        停止
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={busy || !autotuneStatus}
+                        onClick={() => setAutotuneOpen(true)}
+                      >
+                        查看结果
+                      </button>
+                    </div>
+
+                    {autotuneStatus ? (
+                      <div className="small" title={autotuneStatus.message || ""}>
+                        {autotuneStatus.running
+                          ? `正在探测 ${autotuneStatus.done}/${autotuneStatus.queued}`
+                          : autotuneStatus.finishedAt
+                            ? `上次完成 ${autotuneStatus.done}/${autotuneStatus.queued}`
+                            : "尚未运行"}
+                      </div>
+                    ) : null}
+                    {autotuneStatus?.message ? <div className="small">{autotuneStatus.message}</div> : null}
+                  </div>
+                </details>
+              </section>
             </div>
           </div>
 
-          <div className="panel">
+          <div className="panel bulk-settings-section bulk-settings-advanced">
             <div className="panel-title">高级设置（搜索）</div>
             <div className="small">说明：默认保存在本机（localStorage）。</div>
             <div style={{ height: 10 }} />
@@ -916,7 +1137,7 @@ export function BulkSettingsView() {
             </div>
           </div>
 
-          <div className="panel">
+          <div className="panel bulk-settings-section bulk-settings-save">
             <div className="panel-title">保存</div>
             <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
               <div className="small">
@@ -950,7 +1171,7 @@ export function BulkSettingsView() {
                     } catch {
                       // ignore
                     }
-                    setStatus("已保存批量设置");
+                    setStatus("已保存");
                   } catch (e2) {
                     setErr(asErrorMessage(e2));
                   } finally {
@@ -965,7 +1186,7 @@ export function BulkSettingsView() {
             </div>
           </div>
 
-          <div style={{ height: 18 }} />
+          <div className="bulk-settings-spacer" />
 
           <div className="statusbar" style={{ position: "sticky", bottom: 0, background: "transparent", padding: 0 }}>
             <div className="statusbar-left">
@@ -979,7 +1200,7 @@ export function BulkSettingsView() {
 
       {modelPickerOpen ? (
         <div className="modal-backdrop" onClick={() => !busy && !modelPickerLoading && setModelPickerOpen(false)}>
-          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+          <div className="modal modal-wide bulk-settings-model-picker" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">选择模型</div>
             <div className="modal-body">
               <div className="small">

@@ -1,23 +1,31 @@
+// 本视图承载桌面端的搜索、导入和跨模块导航工作区。
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { NavRail } from "../components/NavRail";
+import { TutorialEmptyState } from "../components/TutorialEmptyState";
 import {
   IconActivity,
   IconBot,
+  IconChevronLeft,
   IconCube,
   IconImport,
   IconKey,
+  IconLayoutColumns,
   IconNebula,
   IconNetwork,
+  IconRefresh,
   IconSearch,
   IconSettings,
   IconTrash,
+  IconUser,
 } from "../components/icons";
 import { asErrorMessage } from "../lib/errors";
 import { AiView } from "./AiView";
 import { LicenseView } from "./LicenseView";
 import { NetworkView } from "./NetworkView";
 import { VectorView } from "./VectorView";
+import { MyView, type MySection } from "./MyView";
 import {
   bulkOpenPrefsSummary,
   guessPlatformKind,
@@ -52,6 +60,22 @@ import type {
 import { charLen, truncateText } from "../lib/text";
 import { appendOpsLog } from "../lib/opsLog";
 import { loadAdvancedPrefs, type AdvancedPrefs } from "../lib/advancedPrefs";
+import { TUTORIALS, type TutorialId } from "../lib/tutorials";
+import {
+  DEFAULT_WORKSPACE_LAYOUT,
+  WORKSPACE_LIMITS,
+  cloneDefaultPresets,
+  createWorkspacePresetId,
+  loadActiveWorkspacePresetId,
+  loadWorkspaceLayout,
+  loadWorkspacePresets,
+  normalizeWorkspaceLayout,
+  saveActiveWorkspacePresetId,
+  saveWorkspaceLayout,
+  saveWorkspacePresets,
+  type WorkspaceLayout,
+  type WorkspaceLayoutPreset,
+} from "../lib/workspaceLayout";
 
 const RESULT_TITLE_MAX = 60;
 const DETAIL_TITLE_MAX = 90;
@@ -61,10 +85,21 @@ const MAIN_PAGE_KEY = "zys_main_page_v1";
 const SEARCH_MODE_KEY = "zys_search_mode_v1";
 const KEYWORD_ENGINE_KEY = "zys_keyword_engine_v1";
 const KEYWORD_TOKENIZER_KEY = "zys_keyword_tokenizer_v1";
-
-type MainPage = "search" | "import" | "assistant" | "vector" | "network" | "universe" | "license";
+type MainPage = "search" | "import" | "assistant" | "vector" | "network" | "universe" | "license" | "my";
 type SearchMode = "fts" | "vector";
 type KeywordEngine = "fts" | "tantivy" | "meili";
+
+type ResponsiveTier = "wide" | "medium" | "compact";
+type CompactPane = "libraries" | "content";
+type LockedWorkspaceColumn = "library" | "results" | null;
+
+function splitTags(value: string) {
+  return Array.from(new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean)));
+}
+
+function joinTags(tags: string[]) {
+  return tags.map((tag) => tag.trim()).filter(Boolean).join(",");
+}
 
 const LazyUniverseView = lazy(() => import("./UniverseView").then((m) => ({ default: m.UniverseView })));
 
@@ -180,6 +215,18 @@ export function MainView() {
   const [modelPickerErr, setModelPickerErr] = useState("");
 
   const [page, setPage] = useState<MainPage>("search");
+  const [mySection, setMySection] = useState<MySection>("home");
+  const [helpTutorialId, setHelpTutorialId] = useState<TutorialId>("import");
+  const [layoutMode, setLayoutMode] = useState(false);
+  const [layoutPrefs, setLayoutPrefs] = useState<WorkspaceLayout>(loadWorkspaceLayout);
+  const [layoutPresets, setLayoutPresets] = useState<WorkspaceLayoutPreset[]>(loadWorkspacePresets);
+  const [activeLayoutPresetId, setActiveLayoutPresetId] = useState<string | null>(loadActiveWorkspacePresetId);
+  const [layoutDirty, setLayoutDirty] = useState(false);
+  const [lockedWorkspaceColumn, setLockedWorkspaceColumn] = useState<LockedWorkspaceColumn>(null);
+  const [resizingWorkspaceColumn, setResizingWorkspaceColumn] = useState<LockedWorkspaceColumn>(null);
+  const [mainContentWidth, setMainContentWidth] = useState(0);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  const [compactPane, setCompactPane] = useState<CompactPane>("libraries");
   const [newLibraryName, setNewLibraryName] = useState("");
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<string[]>([]);
 
@@ -219,6 +266,16 @@ export function MainView() {
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState<SearchHit | null>(null);
+  const [detailEditing, setDetailEditing] = useState(false);
+  const [detailDraft, setDetailDraft] = useState<{ tags: string; notes: string } | null>(null);
+  const [newTag, setNewTag] = useState("");
+  const [libraryManagementOpen, setLibraryManagementOpen] = useState(() => {
+    try {
+      return localStorage.getItem("zys_library_management_open_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const [bulkOrder, setBulkOrder] = useState<string[]>([]);
   const [bulkMap, setBulkMap] = useState<Record<string, BulkPick>>({});
@@ -227,6 +284,8 @@ export function MainView() {
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [libMenu, setLibMenu] = useState<LibMenuState | null>(null);
   const libMenuRef = useRef<HTMLDivElement | null>(null);
+  const shellMainRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const prevGeminiFetchRunningRef = useRef(false);
   const prevDigestRunningRef = useRef(false);
   const prevPipelineFetchRunningRef = useRef(false);
@@ -240,6 +299,11 @@ export function MainView() {
   const bulkSelectedItems = useMemo(() => {
     return bulkOrder.map((k) => bulkMap[k]).filter(Boolean) as BulkPick[];
   }, [bulkOrder, bulkMap]);
+
+  const tagOptions = useMemo(() => {
+    const tags = hits.flatMap((hit) => splitTags(hit.tags || ""));
+    return Array.from(new Set(tags)).slice(0, 32);
+  }, [hits]);
 
   const bulkBodyStats = useMemo(() => {
     const total = bulkSelectedItems.length;
@@ -709,7 +773,8 @@ export function MainView() {
         raw === "vector" ||
         raw === "network" ||
         raw === "universe" ||
-        raw === "license"
+        raw === "license" ||
+        raw === "my"
       ) {
         setPage(raw as MainPage);
       }
@@ -729,6 +794,7 @@ export function MainView() {
     network: false,
     universe: false,
     license: false,
+    my: false,
   });
 
   useEffect(() => {
@@ -769,6 +835,40 @@ export function MainView() {
       // ignore
     }
   }, [keywordTokenizer]);
+
+  useEffect(() => {
+    const element = shellMainRef.current;
+    if (!element) return;
+    const updateWidth = () => setMainContentWidth(element.clientWidth);
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const updateWindowWidth = () => setWindowWidth(window.innerWidth);
+    updateWindowWidth();
+    window.addEventListener("resize", updateWindowWidth);
+    return () => window.removeEventListener("resize", updateWindowWidth);
+  }, []);
+
+  const responsiveTier: ResponsiveTier = windowWidth >= 1080 ? "wide" : windowWidth >= 720 ? "medium" : "compact";
+  const canAdjustLayout = responsiveTier === "wide" && mainContentWidth >= 844;
+
+  useEffect(() => {
+    if (page !== "search" || !canAdjustLayout) setLayoutMode(false);
+  }, [page, canAdjustLayout]);
+
+  useEffect(() => {
+    if (page === "search" || page === "import") setCompactPane("libraries");
+  }, [page]);
+
+  useEffect(() => {
+    setDetailEditing(false);
+    setDetailDraft(null);
+    setNewTag("");
+  }, [selected?.libraryId, selected?.id]);
 
   // If build doesn't include Tantivy features, force keyword engine back to FTS to avoid "silent fallback" confusion.
   useEffect(() => {
@@ -1000,7 +1100,8 @@ export function MainView() {
         p === "vector" ||
         p === "network" ||
         p === "universe" ||
-        p === "license"
+        p === "license" ||
+        p === "my"
       ) {
         setPage(p as MainPage);
       }
@@ -1011,12 +1112,21 @@ export function MainView() {
       if (!Array.isArray(hits) || hits.length === 0) return;
       addHitsToBulkPick(hits);
     };
+    const onOpenHelp = (ev: Event) => {
+      const e = ev as CustomEvent;
+      const tutorialId = e.detail?.tutorialId as TutorialId | undefined;
+      if (tutorialId && TUTORIALS.some((item) => item.id === tutorialId)) setHelpTutorialId(tutorialId);
+      setMySection("help");
+      setPage("my");
+    };
 
     window.addEventListener("zys:navigate", onNavigate as EventListener);
     window.addEventListener("zys:selection:add", onAddSelection as EventListener);
+    window.addEventListener("zys:open-help", onOpenHelp as EventListener);
     return () => {
       window.removeEventListener("zys:navigate", onNavigate as EventListener);
       window.removeEventListener("zys:selection:add", onAddSelection as EventListener);
+      window.removeEventListener("zys:open-help", onOpenHelp as EventListener);
     };
   }, [addHitsToBulkPick]);
 
@@ -1059,16 +1169,6 @@ export function MainView() {
   function clearBulkPick() {
     setBulkOrder([]);
     setBulkMap({});
-  }
-
-  function removeBulkPickKey(k: string) {
-    setBulkMap((prev) => {
-      if (!prev[k]) return prev;
-      const next = { ...prev };
-      delete next[k];
-      return next;
-    });
-    setBulkOrder((prev) => prev.filter((x) => x !== k));
   }
 
   function pad2(n: number): string {
@@ -1762,6 +1862,7 @@ export function MainView() {
       setStatus(hardDelete ? "已永久删除" : "已放入回收站");
       setSelectedLibraryIds((prev) => prev.filter((x) => x !== id));
       setSelected(null);
+      setDetailEditing(false);
       setHits([]);
     } catch (e) {
       setErr(asErrorMessage(e));
@@ -1818,6 +1919,18 @@ export function MainView() {
     if (boot?.defaultLibraryId) setSelectedLibraryIds([boot.defaultLibraryId]);
   }
 
+  function toggleLibraryManagement() {
+    setLibraryManagementOpen((previous) => {
+      const next = !previous;
+      try {
+        localStorage.setItem("zys_library_management_open_v1", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
   async function runSearch() {
     setErr("");
     setStatus("");
@@ -1833,7 +1946,8 @@ export function MainView() {
       };
       const res = searchMode === "vector" ? await api.vectorSearch(req) : await api.search(req);
       setHits(res);
-      setSelected(res[0] ?? null);
+      setSelected(null);
+      setCompactPane("content");
       setStatus(`命中 ${res.length} 条`);
     } catch (e) {
       setErr(asErrorMessage(e));
@@ -2010,7 +2124,7 @@ export function MainView() {
   }
 
   async function updateSelected(next: Partial<Pick<SearchHit, "notes" | "tags" | "favorite">>) {
-    if (!selected) return;
+    if (!selected) return false;
     const cur = selected;
     const merged: SearchHit = { ...cur, ...next };
     setSelected(merged);
@@ -2026,8 +2140,41 @@ export function MainView() {
         favorite: typeof next.favorite === "boolean" ? next.favorite : undefined,
       });
       setStatus("已保存");
+      return true;
     } catch (e) {
       setErr(asErrorMessage(e));
+      return false;
+    }
+  }
+
+  function selectSearchHit(hit: SearchHit) {
+    setSelected(hit);
+    setDetailEditing(false);
+    setDetailDraft(null);
+  }
+
+  function toggleSelectedTag(tag: string) {
+    if (!selected || !detailDraft) return;
+    const tags = splitTags(detailDraft.tags || "");
+    const next = tags.includes(tag) ? tags.filter((item) => item !== tag) : [...tags, tag];
+    setDetailDraft({ ...detailDraft, tags: joinTags(next) });
+  }
+
+  function addSelectedTag() {
+    if (!selected || !detailDraft) return;
+    const tag = newTag.trim();
+    if (!tag) return;
+    const tags = splitTags(detailDraft.tags || "");
+    if (!tags.includes(tag)) setDetailDraft({ ...detailDraft, tags: joinTags([...tags, tag]) });
+    setNewTag("");
+  }
+
+  async function saveDetailEdits() {
+    if (!selected || !detailDraft) return;
+    const saved = await updateSelected({ tags: detailDraft.tags, notes: detailDraft.notes });
+    if (saved) {
+      setDetailEditing(false);
+      setDetailDraft(null);
     }
   }
 
@@ -2218,11 +2365,187 @@ export function MainView() {
     const win2 = new WebviewWindow(label, {
       url: url.toString(),
       title: "批量设置",
-      width: 1060,
+      width: 980,
       height: 820,
     });
     win2.once("tauri://error", (e) => setErr(`打开批量设置窗口失败：${asErrorMessage(e)}`));
   }
+
+  function fitWorkspaceLayout(value: WorkspaceLayout, lockedColumn: LockedWorkspaceColumn = lockedWorkspaceColumn): WorkspaceLayout {
+    const workspaceWidth = workspaceRef.current?.clientWidth || mainContentWidth;
+    const available = Math.max(800, workspaceWidth - 44);
+    const normalized = normalizeWorkspaceLayout(value);
+    let libraryWidth = normalized.libraryWidth;
+    let resultsWidth = normalized.resultsWidth;
+    let overflow = libraryWidth + resultsWidth + WORKSPACE_LIMITS.detailMin - available;
+    const order: Array<"library" | "results"> =
+      lockedColumn === "library" ? ["results", "library"] : lockedColumn === "results" ? ["library", "results"] : ["results", "library"];
+    for (const kind of order) {
+      if (overflow <= 0) break;
+      if (kind === "library") {
+        const reduction = Math.min(overflow, libraryWidth - WORKSPACE_LIMITS.libraryMin);
+        libraryWidth -= reduction;
+        overflow -= reduction;
+      } else {
+        const reduction = Math.min(overflow, resultsWidth - WORKSPACE_LIMITS.resultsMin);
+        resultsWidth -= reduction;
+        overflow -= reduction;
+      }
+    }
+    return { libraryWidth: Math.round(libraryWidth), resultsWidth: Math.round(resultsWidth) };
+  }
+
+  function setActiveWorkspacePreset(id: string | null) {
+    setActiveLayoutPresetId(id);
+    saveActiveWorkspacePresetId(id);
+  }
+
+  function commitWorkspaceLayout(value: WorkspaceLayout, dirty = true) {
+    const next = fitWorkspaceLayout(value);
+    setLayoutPrefs(next);
+    setLayoutDirty(dirty);
+    saveWorkspaceLayout(next);
+    return next;
+  }
+
+  function applyWorkspacePreset(id: string) {
+    const preset = layoutPresets.find((item) => item.id === id);
+    if (!preset) return;
+    setActiveWorkspacePreset(id);
+    commitWorkspaceLayout(preset, false);
+  }
+
+  function updateWorkspacePreset(value: WorkspaceLayoutPreset) {
+    const current = layoutPresets.find((item) => item.id === value.id);
+    if (!current) return;
+    const normalized = normalizeWorkspaceLayout(value);
+    const updated: WorkspaceLayoutPreset = {
+      ...current,
+      ...normalized,
+      name: value.name.trim().slice(0, 24) || "未命名预设",
+    };
+    const next = layoutPresets.map((item) => (item.id === updated.id ? updated : item));
+    setLayoutPresets(next);
+    saveWorkspacePresets(next);
+    if (activeLayoutPresetId === updated.id) commitWorkspaceLayout(updated, false);
+  }
+
+  function addWorkspacePreset() {
+    const id = createWorkspacePresetId();
+    const preset: WorkspaceLayoutPreset = {
+      id,
+      name: `新布局 ${layoutPresets.filter((item) => !item.builtIn).length + 1}`,
+      builtIn: false,
+      ...layoutPrefs,
+    };
+    const next = [...layoutPresets, preset];
+    setLayoutPresets(next);
+    saveWorkspacePresets(next);
+    setActiveWorkspacePreset(id);
+    setLayoutDirty(false);
+    return id;
+  }
+
+  function deleteWorkspacePreset(id: string) {
+    const preset = layoutPresets.find((item) => item.id === id);
+    if (!preset || preset.builtIn) return;
+    const next = layoutPresets.filter((item) => item.id !== id);
+    setLayoutPresets(next);
+    saveWorkspacePresets(next);
+    if (activeLayoutPresetId === id) {
+      setActiveWorkspacePreset(null);
+      setLayoutDirty(true);
+    }
+  }
+
+  function saveCurrentWorkspaceLayoutToPreset(id: string) {
+    const preset = layoutPresets.find((item) => item.id === id);
+    if (!preset) return;
+    updateWorkspacePreset({ ...preset, ...layoutPrefs });
+    setActiveWorkspacePreset(id);
+    setLayoutDirty(false);
+  }
+
+  function resetWorkspacePresets() {
+    const activeCustom = layoutPresets.find((item) => item.id === activeLayoutPresetId && !item.builtIn);
+    const next = [...cloneDefaultPresets(), ...layoutPresets.filter((item) => !item.builtIn)];
+    setLayoutPresets(next);
+    saveWorkspacePresets(next);
+    if (!activeCustom) {
+      const preset = next.find((item) => item.id === activeLayoutPresetId) ?? next[0];
+      setActiveWorkspacePreset(preset.id);
+      commitWorkspaceLayout(preset, false);
+    }
+  }
+
+  function enterLayoutMode() {
+    if (!canAdjustLayout) {
+      setStatus("当前窗口较窄，请先增大窗口宽度");
+      return;
+    }
+    commitWorkspaceLayout(layoutPrefs, layoutDirty);
+    setPage("search");
+    setLayoutMode(true);
+  }
+
+  function resetWorkspaceLayout() {
+    setActiveWorkspacePreset("balanced");
+    commitWorkspaceLayout(DEFAULT_WORKSPACE_LAYOUT, false);
+  }
+
+  function adjustWorkspaceColumn(kind: "library" | "results", delta: number) {
+    const next = fitWorkspaceLayout({
+      ...layoutPrefs,
+      [kind === "library" ? "libraryWidth" : "resultsWidth"]:
+        layoutPrefs[kind === "library" ? "libraryWidth" : "resultsWidth"] + delta,
+    });
+    commitWorkspaceLayout(next, true);
+  }
+
+  function onWorkspaceSeparatorKeyDown(kind: "library" | "results", event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    adjustWorkspaceColumn(kind, event.key === "ArrowLeft" ? -10 : 10);
+  }
+
+  function beginWorkspaceResize(kind: "library" | "results", event: ReactPointerEvent<HTMLDivElement>) {
+    if (!layoutMode || !canAdjustLayout) return;
+    event.preventDefault();
+    setResizingWorkspaceColumn(kind);
+    const startX = event.clientX;
+    const start = fitWorkspaceLayout(layoutPrefs);
+    let latest = start;
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = moveEvent.clientX - startX;
+      latest = fitWorkspaceLayout({
+        ...start,
+        [kind === "library" ? "libraryWidth" : "resultsWidth"]:
+          start[kind === "library" ? "libraryWidth" : "resultsWidth"] + delta,
+      });
+      setLayoutPrefs(latest);
+      setLayoutDirty(true);
+    };
+    const onUp = () => {
+      saveWorkspaceLayout(latest);
+      setResizingWorkspaceColumn(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
+    window.addEventListener("pointercancel", onUp, { once: true });
+  }
+
+  useEffect(() => {
+    if (responsiveTier !== "wide" || mainContentWidth <= 0) return;
+    const preset = !layoutDirty && activeLayoutPresetId ? layoutPresets.find((item) => item.id === activeLayoutPresetId) : null;
+    const source = preset ?? layoutPrefs;
+    const next = fitWorkspaceLayout(source);
+    if (next.libraryWidth === layoutPrefs.libraryWidth && next.resultsWidth === layoutPrefs.resultsWidth) return;
+    setLayoutPrefs(next);
+    saveWorkspaceLayout(next);
+  }, [activeLayoutPresetId, layoutDirty, layoutPresets, mainContentWidth, responsiveTier, lockedWorkspaceColumn]);
 
   const navItems = useMemo(() => {
     const items = [
@@ -2294,19 +2617,33 @@ export function MainView() {
         active: page === "license",
         onClick: () => setPage("license"),
       },
+      {
+        id: "my",
+        label: "我的",
+        icon: <IconUser />,
+        active: page === "my",
+        onClick: () => {
+          setMySection("home");
+          setPage("my");
+        },
+      },
     ];
     return items;
   }, [boot?.trash?.length, page]);
 
   const isSearchImport = page === "search" || page === "import";
+  const workspaceStyle = {
+    "--workspace-library-width": `${layoutPrefs.libraryWidth}px`,
+    "--workspace-results-width": `${layoutPrefs.resultsWidth}px`,
+  } as CSSProperties;
 
   return (
     <div className="shell">
       <NavRail items={navItems} />
 
-      <div className="shell-main">
+      <div className="shell-main" ref={shellMainRef}>
         <div style={{ display: isSearchImport ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0 }}>
-        <header className="topbar">
+        <header className={`topbar ${layoutMode ? "topbar-layout-mode" : ""}`}>
           <div className="topbar-title">{page === "import" ? "Gemini 链接库（导入）" : "Gemini 链接库（搜索）"}</div>
           {page === "search" ? (
             <div className="topbar-search">
@@ -2404,6 +2741,28 @@ export function MainView() {
               <button disabled={!canSearch} onClick={runSearch}>
                 搜索
               </button>
+              {layoutMode ? (
+                <div className="layout-mode-controls">
+                  <select
+                    aria-label="布局预设"
+                    value={layoutDirty ? "__current__" : activeLayoutPresetId || "__current__"}
+                    onChange={(event) => event.currentTarget.value !== "__current__" && applyWorkspacePreset(event.currentTarget.value)}
+                  >
+                    {layoutDirty ? <option value="__current__">当前调整（未保存）</option> : null}
+                    {layoutPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                  </select>
+                  <select aria-label="锁定布局栏" value={lockedWorkspaceColumn || "none"} onChange={(event) => setLockedWorkspaceColumn(event.currentTarget.value === "none" ? null : event.currentTarget.value as LockedWorkspaceColumn)}>
+                    <option value="none">不锁定</option>
+                    <option value="library">锁定库栏</option>
+                    <option value="results">锁定结果栏</option>
+                  </select>
+                  <span className="pill"><IconLayoutColumns size={14} />布局调整中</span>
+                  <button className="btn-secondary" type="button" onClick={resetWorkspaceLayout} title="恢复默认列宽">
+                    <IconRefresh size={16} />
+                  </button>
+                  <button type="button" onClick={() => setLayoutMode(false)}>完成</button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="topbar-search">
@@ -2415,22 +2774,34 @@ export function MainView() {
           )}
         </header>
 
-        <div className={`workspace ${page === "import" ? "workspace-import" : ""}`}>
+        <div
+          ref={workspaceRef}
+          style={workspaceStyle}
+          className={`workspace workspace-tier-${responsiveTier} workspace-compact-pane-${compactPane} ${page === "search" ? "workspace-search" : ""} ${page === "import" ? "workspace-import" : ""} ${page === "search" && selected ? "workspace-detail-open" : ""} ${page === "search" && layoutMode ? "workspace-layout-editing" : ""}`}
+        >
+          {(page === "search" || page === "import") ? (
+            <div className="compact-pane-switcher" role="tablist" aria-label="窄窗口工作区">
+              <button type="button" className={compactPane === "libraries" ? "compact-pane-active" : "btn-secondary"} onClick={() => setCompactPane("libraries")}>
+                {page === "search" ? "库" : "导入"}
+              </button>
+              <button type="button" className={compactPane === "content" ? "compact-pane-active" : "btn-secondary"} onClick={() => setCompactPane("content")}>
+                {page === "search" ? "结果" : "说明"}
+              </button>
+            </div>
+          ) : null}
           {/* Column 1: libraries + import */}
           <section className="col col-left">
             <div className="panel">
-              <div className="panel-title">库</div>
-              <div className="row">
-                <input
-                  value={newLibraryName}
-                  onChange={(e) => setNewLibraryName(e.currentTarget.value)}
-                  placeholder="新库名（例如：全量库 / 开发常用）"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                <button disabled={!canCreate} onClick={createLibrary}>
-                  创建
+              <div className="library-panel-header">
+                <div className="panel-title">库选择</div>
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  aria-expanded={libraryManagementOpen}
+                  aria-label={libraryManagementOpen ? "收起库管理" : "展开库管理"}
+                  onClick={toggleLibraryManagement}
+                >
+                  {libraryManagementOpen ? "收起管理" : "库管理"}
                 </button>
               </div>
               <div className="small">默认库：{activeDefaultLibrary ? activeDefaultLibrary.name : "（未设置）"}</div>
@@ -2443,48 +2814,65 @@ export function MainView() {
                 </button>
               </div>
 
-              <div className="small" style={{ marginBottom: 6 }}>
-                库任务：对左侧勾选的库执行“缺失正文/缺失摘要”（不影响你当前搜索结果的勾选）。
-              </div>
-              <div className="row" style={{ marginBottom: 10, flexWrap: "wrap" }}>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || selectedLibraryIds.length === 0 || !!geminiFetch?.running || !!autoPipeline}
-                  onClick={() => void geminiFetchMissingBodiesForSelectedLibraries()}
-                  title="对选中库抓取“缺失正文”（要求网络/代理可访问 gemini.google.com）"
-                >
-                  抓缺失正文
-                </button>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || selectedLibraryIds.length === 0 || !!digestStatus?.running || !!autoPipeline}
-                  onClick={() => void digestMissingForSelectedLibraries()}
-                  title="对选中库生成“缺失摘要”（要求先抓取正文）"
-                >
-                  生缺失摘要
-                </button>
-                <button
-                  className="btn-secondary"
-                  disabled={busy || selectedLibraryIds.length === 0 || !!autoPipeline || !!geminiFetch?.running || !!digestStatus?.running}
-                  onClick={() => void pipelineMissingForSelectedLibraries()}
-                  title="对选中库：先抓取缺失正文，再生成缺失摘要"
-                >
-                  一键处理
-                </button>
-                {autoPipeline ? (
-                  <button className="btn-secondary" disabled={busy} onClick={() => void pipelineStopNow()} title="请求停止（会在当前任务结束后停止）">
-                    停止
-                  </button>
-                ) : geminiFetch?.running ? (
-                  <button className="btn-secondary" disabled={busy} onClick={() => void geminiFetchStopNow()} title="请求停止（会在当前任务结束后停止）">
-                    停止
-                  </button>
-                ) : digestStatus?.running ? (
-                  <button className="btn-secondary" disabled={busy} onClick={() => void digestStopNow()} title="请求停止（会在当前任务结束后停止）">
-                    停止
-                  </button>
-                ) : null}
-              </div>
+              {libraryManagementOpen ? (
+                <div className="library-management-panel">
+                  <div className="row">
+                    <input
+                      value={newLibraryName}
+                      onChange={(e) => setNewLibraryName(e.currentTarget.value)}
+                      placeholder="新库名（例如：全量库 / 开发常用）"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                    <button disabled={!canCreate} onClick={createLibrary}>
+                      创建
+                    </button>
+                  </div>
+                  <div className="small" style={{ marginBottom: 6 }}>
+                    库任务：对左侧勾选的库执行“缺失正文/缺失摘要”（不影响你当前搜索结果的勾选）。
+                  </div>
+                  <div className="row" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+                    <button
+                      className="btn-secondary"
+                      disabled={busy || selectedLibraryIds.length === 0 || !!geminiFetch?.running || !!autoPipeline}
+                      onClick={() => void geminiFetchMissingBodiesForSelectedLibraries()}
+                      title="对选中库抓取“缺失正文”（要求网络/代理可访问 gemini.google.com）"
+                    >
+                      抓缺失正文
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      disabled={busy || selectedLibraryIds.length === 0 || !!digestStatus?.running || !!autoPipeline}
+                      onClick={() => void digestMissingForSelectedLibraries()}
+                      title="对选中库生成“缺失摘要”（要求先抓取正文）"
+                    >
+                      生缺失摘要
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      disabled={busy || selectedLibraryIds.length === 0 || !!autoPipeline || !!geminiFetch?.running || !!digestStatus?.running}
+                      onClick={() => void pipelineMissingForSelectedLibraries()}
+                      title="对选中库：先抓取缺失正文，再生成缺失摘要"
+                    >
+                      一键处理
+                    </button>
+                    {autoPipeline ? (
+                      <button className="btn-secondary" disabled={busy} onClick={() => void pipelineStopNow()} title="请求停止（会在当前任务结束后停止）">
+                        停止
+                      </button>
+                    ) : geminiFetch?.running ? (
+                      <button className="btn-secondary" disabled={busy} onClick={() => void geminiFetchStopNow()} title="请求停止（会在当前任务结束后停止）">
+                        停止
+                      </button>
+                    ) : digestStatus?.running ? (
+                      <button className="btn-secondary" disabled={busy} onClick={() => void digestStopNow()} title="请求停止（会在当前任务结束后停止）">
+                        停止
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="lib-list">
                 {boot?.libraries?.map((l) => (
@@ -2493,7 +2881,7 @@ export function MainView() {
                       <input type="checkbox" checked={selectedLibraryIds.includes(l.id)} onChange={() => toggleLibrary(l.id)} />
                       <span className="lib-name">{l.name}</span>
                     </label>
-                    <div className="lib-buttons">
+                    {libraryManagementOpen ? <div className="lib-buttons">
                       <button className="btn-secondary" disabled={busy} onClick={() => void exportLibraryJson(l)} title="导出该库为 JSON（可导入到其它设备）">
                         导出
                       </button>
@@ -2524,64 +2912,12 @@ export function MainView() {
                       >
                         删除
                       </button>
-                    </div>
+                    </div> : null}
                   </div>
                 ))}
                 {!boot || boot.libraries.length === 0 ? <div className="empty">还没有库。先创建一个库，然后导入 JSON/CSV。</div> : null}
               </div>
             </div>
-
-            {page === "search" ? (
-              <div className="panel">
-                <div className="panel-title">已选中（{bulkSelectedItems.length}）</div>
-                <div className="row">
-                  <select
-                    value={bulkToLibraryId}
-                    onChange={(e) => setBulkToLibraryId(e.currentTarget.value)}
-                    disabled={!boot || boot.libraries.length === 0}
-                    title="选择目标库（把已选中的对话复制进去）"
-                  >
-                    {(boot?.libraries ?? []).map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <button disabled={busy || bulkSelectedItems.length === 0 || !bulkToLibraryId} onClick={() => void bulkCopySelectedToLibrary()}>
-                    复制到库
-                  </button>
-                  <button className="btn-secondary" disabled={busy || bulkSelectedItems.length === 0} onClick={clearBulkPick}>
-                    清空已选
-                  </button>
-                </div>
-                <div className="small" style={{ marginBottom: 8 }}>
-                  说明：按 URL 去重；重复链接会自动合并标签/备注/收藏（不会用空值覆盖旧数据）。
-                </div>
-                <div className="picked-list" style={{ maxHeight: 240 }}>
-                  {bulkSelectedItems.length === 0 ? <div className="empty">尚未选中任何对话。</div> : null}
-                  {bulkSelectedItems.map((it) => {
-                    const raw = it.title || "(无标题)";
-                    const t = truncateText(raw, 44);
-                    return (
-                      <div key={it.key} className="picked-item">
-                        <button className="picked-remove" title="取消选中" onClick={() => removeBulkPickKey(it.key)} disabled={busy}>
-                          ×
-                        </button>
-                        <div className="picked-main" title={raw}>
-                          <div className="picked-title truncate">{t.text}</div>
-                          <div className="picked-meta">
-                            <span className="pill">{it.libraryName}</span>
-                            {it.favorite ? <span className="pill pill-star">★</span> : null}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
 
             {page === "import" ? (
               <div id="import-panel" className="panel">
@@ -2622,6 +2958,26 @@ export function MainView() {
             ) : null}
           </section>
 
+          {page === "search" && layoutMode ? (
+            <div
+              className={`workspace-resizer ${resizingWorkspaceColumn === "library" ? "workspace-resizer-active" : ""}`}
+              role="separator"
+              aria-label="调整库区域宽度"
+              aria-orientation="vertical"
+              aria-valuemin={WORKSPACE_LIMITS.libraryMin}
+              aria-valuemax={WORKSPACE_LIMITS.libraryMax}
+              aria-valuenow={layoutPrefs.libraryWidth}
+              tabIndex={0}
+              title="拖动调整库区域宽度，双击恢复默认"
+              onPointerDown={(event) => beginWorkspaceResize("library", event)}
+              onKeyDown={(event) => onWorkspaceSeparatorKeyDown("library", event)}
+              onDoubleClick={() => commitWorkspaceLayout({ ...layoutPrefs, libraryWidth: DEFAULT_WORKSPACE_LAYOUT.libraryWidth })}
+            >
+              <span className="workspace-resizer-grip" />
+              <span className="workspace-resizer-value">{layoutPrefs.libraryWidth}px</span>
+            </div>
+          ) : null}
+
           {page === "search" ? (
             <>
               {/* Column 2: results */}
@@ -2632,7 +2988,6 @@ export function MainView() {
                       结果（{hits.length}）
                     </div>
                     <div className="row" style={{ gap: 8, marginBottom: 0 }}>
-                      <span className="pill">批量</span>
                       <button
                         className="btn-secondary"
                         disabled={busy}
@@ -2643,70 +2998,47 @@ export function MainView() {
                       </button>
                     </div>
                   </div>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <div className="small">已选：{bulkOrder.length}</div>
-                    <div className="row" style={{ marginBottom: 0 }}>
-                      <button
-                        className="btn-secondary"
-                        disabled={busy}
-                        onClick={() => void openBulkSettingsWindow()}
-                        title="批量设置（批量打开/批量导出/批量摘要）"
+                  {bulkOrder.length > 0 ? (
+                    <div className="batch-action-bar" aria-label="批量操作">
+                      <div className="batch-action-summary">已选 {bulkOrder.length} 条</div>
+                      <select
+                        value={bulkToLibraryId}
+                        onChange={(e) => setBulkToLibraryId(e.currentTarget.value)}
+                        disabled={!boot || boot.libraries.length === 0}
+                        title="选择目标库（把已选中的对话复制进去）"
                       >
+                        {(boot?.libraries ?? []).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                      </select>
+                      <button disabled={busy || !bulkToLibraryId} onClick={() => void bulkCopySelectedToLibrary()}>复制到库</button>
+                      <button className="btn-secondary" disabled={busy} onClick={() => void openBulkSettingsWindow()} title="批量设置（批量打开/批量导出/批量摘要）">
                         <IconSettings size={16} />
                       </button>
-                      <button disabled={busy || bulkOrder.length === 0} onClick={() => void bulkOpenSelected()}>
-                        打开
+                      <button disabled={busy} onClick={() => void bulkOpenSelected()}>打开</button>
+                      <button className="btn-secondary" disabled={busy} onClick={() => void bulkExportSelected()}>导出</button>
+                      <button className="btn-secondary" disabled={busy || !!geminiFetch?.running} onClick={() => void geminiFetchSelectedBodies()} title="抓取已选中对话的正文">
+                        抓取正文
                       </button>
-                      <button className="btn-secondary" disabled={busy || bulkOrder.length === 0} onClick={() => void bulkExportSelected()}>
-                        导出
+                      <button className="btn-secondary" disabled={busy || !!digestStatus?.running} onClick={() => void digestSelected()} title="对已选中对话生成摘要">
+                        生成摘要
                       </button>
-                      <button className="btn-secondary" disabled={busy || bulkOrder.length === 0} onClick={clearBulkPick}>
-                        清空
+                      <button className="btn-secondary" disabled={busy || !!autoPipeline || !!geminiFetch?.running || !!digestStatus?.running} onClick={() => void pipelineSelectedBodiesThenDigest()} title="先抓取缺失正文，再生成缺失摘要">
+                        一键处理
                       </button>
+                      {autoPipeline ? (
+                        <button className="btn-secondary" disabled={busy} onClick={() => void pipelineStopNow()}>停止</button>
+                      ) : geminiFetch?.running ? (
+                        <button className="btn-secondary" disabled={busy} onClick={() => void geminiFetchStopNow()}>停止</button>
+                      ) : digestStatus?.running ? (
+                        <button className="btn-secondary" disabled={busy} onClick={() => void digestStopNow()}>停止</button>
+                      ) : null}
+                      <button className="btn-secondary batch-clear" disabled={busy} onClick={clearBulkPick}>清空</button>
                     </div>
-                  </div>
-                  <div className="small" style={{ marginBottom: 8 }}>
-                    打开：{bulkOpenPrefsSummary(bulkOpenPrefs)}；导出：文件标识={bulkExportLabelSummary(bulkExportPrefs)}；摘要：{digestPrefsSummary(digestPrefs)}
-                  </div>
-                  <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
-                    <button
-                      className="btn-secondary"
-                      disabled={busy || bulkOrder.length === 0 || !!geminiFetch?.running}
-                      onClick={() => void geminiFetchSelectedBodies()}
-                      title="抓取已选中对话的正文（用于语义检索/摘要/离线回看）"
-                    >
-                      抓取正文
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      disabled={busy || bulkOrder.length === 0 || !!digestStatus?.running}
-                      onClick={() => void digestSelected()}
-                      title="对已选中对话生成摘要（用于语义检索/降低 token 成本）"
-                    >
-                      生成摘要
-                    </button>
-                    <button
-                      className="btn-secondary"
-                      disabled={busy || !!autoPipeline || bulkOrder.length === 0 || !!geminiFetch?.running || !!digestStatus?.running}
-                      onClick={() => void pipelineSelectedBodiesThenDigest()}
-                      title="对已选中对话：先抓取正文（缺失才抓），再生成摘要（缺失才生成）"
-                    >
-                      一键处理
-                    </button>
-                    {autoPipeline ? (
-                      <button className="btn-secondary" disabled={busy} onClick={() => void pipelineStopNow()} title="请求停止（会在当前任务结束后停止）">
-                        停止
-                      </button>
-                    ) : geminiFetch?.running ? (
-                      <button className="btn-secondary" disabled={busy} onClick={() => void geminiFetchStopNow()} title="请求停止（会在当前任务结束后停止）">
-                        停止
-                      </button>
-                    ) : digestStatus?.running ? (
-                      <button className="btn-secondary" disabled={busy} onClick={() => void digestStopNow()} title="请求停止（会在当前任务结束后停止）">
-                        停止
-                      </button>
-                    ) : null}
-                  </div>
+                  ) : null}
+                  {bulkOrder.length > 0 ? (
+                    <div className="small batch-action-help">
+                      打开：{bulkOpenPrefsSummary(bulkOpenPrefs)}；导出：文件标识={bulkExportLabelSummary(bulkExportPrefs)}；摘要：{digestPrefsSummary(digestPrefs)}
+                    </div>
+                  ) : null}
                   <div className="results results-fill">
                     {hits.map((h) => {
                       const raw = h.title || "(无标题)";
@@ -2715,7 +3047,7 @@ export function MainView() {
                       const k = hitKey(h);
                       const checked = !!bulkMap[k];
                       return (
-                        <div key={`${h.libraryId}:${h.id}`} className={`hit ${active ? "hit-active" : ""}`} onClick={() => setSelected(h)}>
+                        <div key={`${h.libraryId}:${h.id}`} className={`hit ${active ? "hit-active" : ""}`} onClick={() => selectSearchHit(h)}>
                           <div className="hit-title">
                             <input
                               className="hit-check"
@@ -2751,15 +3083,55 @@ export function MainView() {
                         </div>
                       );
                     })}
-                    {hits.length === 0 ? <div className="empty">暂无结果。可以先导入 JSON/CSV，再搜索。</div> : null}
+                    {hits.length === 0 ? (
+                      <TutorialEmptyState
+                        tutorialId={(boot?.libraries.length ?? 0) === 0 ? "import" : "search"}
+                        title={(boot?.libraries.length ?? 0) === 0 ? "先导入第一个链接库" : "开始搜索本地对话"}
+                      />
+                    ) : null}
                   </div>
                 </div>
               </section>
 
+              {layoutMode ? (
+                <div
+                  className={`workspace-resizer ${resizingWorkspaceColumn === "results" ? "workspace-resizer-active" : ""}`}
+                  role="separator"
+                  aria-label="调整结果区域宽度"
+                  aria-orientation="vertical"
+                  aria-valuemin={WORKSPACE_LIMITS.resultsMin}
+                  aria-valuemax={WORKSPACE_LIMITS.resultsMax}
+                  aria-valuenow={layoutPrefs.resultsWidth}
+                  tabIndex={0}
+                  title="拖动调整结果区域宽度，双击恢复默认"
+                  onPointerDown={(event) => beginWorkspaceResize("results", event)}
+                  onKeyDown={(event) => onWorkspaceSeparatorKeyDown("results", event)}
+                  onDoubleClick={() => commitWorkspaceLayout({ ...layoutPrefs, resultsWidth: DEFAULT_WORKSPACE_LAYOUT.resultsWidth })}
+                >
+                  <span className="workspace-resizer-grip" />
+                  <span className="workspace-resizer-value">{layoutPrefs.resultsWidth}px</span>
+                </div>
+              ) : null}
+
               {/* Column 3: detail */}
-              <section className="col col-right">
+              <section className={`col col-right ${selected ? "col-right-open" : "col-right-empty"}`}>
                 <div className="panel panel-fill">
-                  <div className="panel-title">详情</div>
+                  <div className="detail-panel-header">
+                    <div className="panel-title">详情</div>
+                    <div className="detail-panel-actions">
+                      {selected && !detailEditing ? <button className="btn-secondary" type="button" onClick={() => { setDetailEditing(true); setDetailDraft({ tags: selected.tags, notes: selected.notes }); }}>编辑</button> : null}
+                      {selected && detailEditing ? (
+                        <>
+                          <button type="button" onClick={() => void saveDetailEdits()}>保存</button>
+                          <button className="btn-secondary" type="button" onClick={() => { setDetailEditing(false); setDetailDraft(null); setNewTag(""); }}>取消</button>
+                        </>
+                      ) : null}
+                      <button className="detail-close btn-secondary" type="button" onClick={() => { setSelected(null); setDetailEditing(false); }}>
+                        <IconChevronLeft size={16} />
+                        返回结果
+                      </button>
+                    </div>
+                  </div>
                   {selected ? (
                     <div className="detail detail-fill">
                       <div className="detail-title">
@@ -2787,7 +3159,7 @@ export function MainView() {
                         {selected.account ? <span className="pill">{selected.account}</span> : null}
                         {selected.createdText ? <span className="pill">{selected.createdText}</span> : null}
                       </div>
-                      <div className="detail-row">
+                      <div className="detail-row detail-actions-row">
                     <button onClick={() => openConversationDefault(selected)} disabled={!selected.url} title={`默认打开：${openPrefsSummary(openPrefs)}`}>
                       打开
                     </button>
@@ -2898,32 +3270,54 @@ export function MainView() {
 
                       <div className="detail-row">
                         <div className="field">
-                          <div className="field-label">标签（逗号分隔）</div>
-                          <input
-                            value={selected.tags}
-                            onChange={(e) => setSelected({ ...selected, tags: e.currentTarget.value })}
-                            onBlur={() => updateSelected({ tags: selected.tags })}
-                            placeholder="例如：开发, NuScenes, 论文"
-                            autoCapitalize="off"
-                            autoCorrect="off"
-                            spellCheck={false}
-                          />
+                          <div className="field-label">标签</div>
+                          {!detailEditing ? (
+                            <div className="detail-tags" aria-label="已有标签">
+                              {splitTags(selected.tags || "").length > 0 ? splitTags(selected.tags || "").map((tag) => <span className="tag-chip" key={tag}>{tag}</span>) : <span className="small">暂无标签</span>}
+                            </div>
+                          ) : (
+                            <div className="tag-editor">
+                              <div className="tag-picker" aria-label="选择已有标签">
+                                {tagOptions.length > 0 ? tagOptions.map((tag) => {
+                                  const activeTag = splitTags(detailDraft?.tags || "").includes(tag);
+                                  return <button className={`tag-chip tag-chip-button ${activeTag ? "tag-chip-active" : ""}`} type="button" key={tag} onClick={() => toggleSelectedTag(tag)}>{tag}</button>;
+                                }) : <span className="small">暂无其它标签</span>}
+                              </div>
+                              <div className="tag-add-row">
+                                <input
+                                  aria-label="添加新标签"
+                                  value={newTag}
+                                  onChange={(event) => setNewTag(event.currentTarget.value)}
+                                  onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addSelectedTag(); } }}
+                                  placeholder="输入新标签"
+                                />
+                                <button className="btn-secondary" type="button" onClick={addSelectedTag}>+ 添加</button>
+                              </div>
+                              <div className="detail-tags">
+                                {splitTags(detailDraft?.tags || "").map((tag) => <span className="tag-chip" key={tag}>{tag}</span>)}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
 
                       <div className="detail-row">
                         <div className="field">
                           <div className="field-label">备注</div>
-                          <textarea
-                            value={selected.notes}
-                            onChange={(e) => setSelected({ ...selected, notes: e.currentTarget.value })}
-                            onBlur={() => updateSelected({ notes: selected.notes })}
-                            placeholder="写一点你未来会用到的线索…"
-                            rows={8}
-                            autoCapitalize="off"
-                            autoCorrect="off"
-                            spellCheck={false}
-                          />
+                          {!detailEditing ? <div className="detail-value">{selected.notes || "暂无备注"}</div> : (
+                            <textarea
+                              value={detailDraft?.notes || ""}
+                              onChange={(e) => {
+                                const notes = e.currentTarget.value;
+                                setDetailDraft((draft) => draft ? { ...draft, notes } : draft);
+                              }}
+                              placeholder="写一点你未来会用到的线索…"
+                              rows={8}
+                              autoCapitalize="off"
+                              autoCorrect="off"
+                              spellCheck={false}
+                            />
+                          )}
                         </div>
                       </div>
 
@@ -3023,7 +3417,7 @@ export function MainView() {
 
         {digestMonitorOpen ? (
           <div className="modal-backdrop" onClick={() => !busy && setDigestMonitorOpen(false)}>
-            <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal modal-wide digest-monitor-modal" onClick={(e) => e.stopPropagation()}>
               <div className="modal-title">摘要监控</div>
               <div className="modal-body">
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
@@ -3057,84 +3451,87 @@ export function MainView() {
                 {!digestMonitor ? (
                   <div className="empty">暂无监控数据。</div>
                 ) : (
-                  <>
-                    <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>
-                      Provider 概览（{digestMonitor.providers.length}）
-                    </div>
-                    {digestMonitor.providers.length === 0 ? (
-                      <div className="small">暂无统计（开始生成摘要后会出现）。</div>
-                    ) : (
-                      <div className="row" style={{ flexDirection: "column", gap: 6 }}>
-                        {digestMonitor.providers.map((p) => {
-                          const warn = p.failed > 0 || p.rateLimited > 0 || p.timeout > 0 || p.connect > 0 || p.other > 0;
-                          const cls = warn ? "pill pill-warn" : "pill pill-ok";
-                          return (
-                            <div key={p.providerId} className="card" style={{ padding: 10 }}>
-                              <div className="row" style={{ justifyContent: "space-between", gap: 10, alignItems: "center" }}>
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div className="small" style={{ fontWeight: 800 }}>
-                                    {p.providerName}{" "}
-                                    <span className="mono" style={{ color: "#6b7280" }}>
-                                      {p.providerId}
-                                    </span>
-                                  </div>
-                                  <div className="small" style={{ color: "#6b7280" }}>
-                                    model={p.model || "-"} · minIntervalMs={p.minIntervalMs} · last={p.lastElapsedMs}ms
-                                  </div>
-                                  {p.lastErr ? (
-                                    <div
-                                      className="small"
-                                      style={{
-                                        color: (p.lastErrClass || "").trim() === "log" ? "#6b7280" : "#b45309",
-                                        marginTop: 4,
-                                      }}
-                                    >
-                                      最近：{p.lastTitle ? `${p.lastTitle} | ` : ""}
-                                      {p.lastErrClass} {p.lastErr}
-                                    </div>
-                                  ) : null}
-                                </div>
-                                <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                                  <span className={cls}>OK {p.ok}</span>
-                                  <span className={p.failed > 0 ? "pill pill-err" : "pill"}>FAIL {p.failed}</span>
-                                  <span className={p.retried > 0 ? "pill pill-warn" : "pill"}>RETRY {p.retried}</span>
-                                  <span className={p.rateLimited > 0 ? "pill pill-warn" : "pill"}>429 {p.rateLimited}</span>
-                                  <span className={p.timeout > 0 ? "pill pill-warn" : "pill"}>timeout {p.timeout}</span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                  <div className="digest-monitor-grid">
+                    <section className="digest-monitor-section">
+                      <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>
+                        Provider 概览（{digestMonitor.providers.length}）
                       </div>
-                    )}
-
-                    <div style={{ height: 14 }} />
-                    <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>
-                      最近事件（{digestMonitor.events.length}，只显示最后 200 条）
-                    </div>
-                    {digestMonitor.events.length === 0 ? (
-                      <div className="small">暂无事件。</div>
-                    ) : (
-                      <div className="mono small" style={{ maxHeight: 360, overflow: "auto", whiteSpace: "pre-wrap" }}>
-                        {digestMonitor.events
-                          .slice(-200)
-                          .reverse()
-                          .map((ev, idx) => {
-                            const tag = ev.kind.toUpperCase();
-                            const t = (ev.title || "").trim();
-                            const title = t.length > 120 ? `${t.slice(0, 120)}…` : t;
-                            const cls = (ev.errClass || "").trim();
-                            const er = (ev.err || "").trim();
-                            const extra = cls || er ? ` | ${cls}${er ? ` | ${er}` : ""}` : "";
+                      {digestMonitor.providers.length === 0 ? (
+                        <div className="small">暂无统计（开始生成摘要后会出现）。</div>
+                      ) : (
+                        <div className="row" style={{ flexDirection: "column", gap: 6 }}>
+                          {digestMonitor.providers.map((p) => {
+                            const warn = p.failed > 0 || p.rateLimited > 0 || p.timeout > 0 || p.connect > 0 || p.other > 0;
+                            const cls = warn ? "pill pill-warn" : "pill pill-ok";
                             return (
-                              <div key={idx} title={ev.title}>
-                                [{tag}] {ev.providerName} · {title} · {ev.elapsedMs}ms{extra}
+                              <div key={p.providerId} className="card" style={{ padding: 10 }}>
+                                <div className="row" style={{ justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div className="small" style={{ fontWeight: 800 }}>
+                                      {p.providerName}{" "}
+                                      <span className="mono" style={{ color: "#6b7280" }}>
+                                        {p.providerId}
+                                      </span>
+                                    </div>
+                                    <div className="small" style={{ color: "#6b7280" }}>
+                                      model={p.model || "-"} · minIntervalMs={p.minIntervalMs} · last={p.lastElapsedMs}ms
+                                    </div>
+                                    {p.lastErr ? (
+                                      <div
+                                        className="small"
+                                        style={{
+                                          color: (p.lastErrClass || "").trim() === "log" ? "#6b7280" : "#b45309",
+                                          marginTop: 4,
+                                        }}
+                                      >
+                                        最近：{p.lastTitle ? `${p.lastTitle} | ` : ""}
+                                        {p.lastErrClass} {p.lastErr}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                  <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                    <span className={cls}>OK {p.ok}</span>
+                                    <span className={p.failed > 0 ? "pill pill-err" : "pill"}>FAIL {p.failed}</span>
+                                    <span className={p.retried > 0 ? "pill pill-warn" : "pill"}>RETRY {p.retried}</span>
+                                    <span className={p.rateLimited > 0 ? "pill pill-warn" : "pill"}>429 {p.rateLimited}</span>
+                                    <span className={p.timeout > 0 ? "pill pill-warn" : "pill"}>timeout {p.timeout}</span>
+                                  </div>
+                                </div>
                               </div>
                             );
                           })}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="digest-monitor-section">
+                      <div className="small" style={{ fontWeight: 800, marginBottom: 6 }}>
+                        最近事件（{digestMonitor.events.length}，只显示最后 200 条）
                       </div>
-                    )}
-                  </>
+                      {digestMonitor.events.length === 0 ? (
+                        <div className="small">暂无事件。</div>
+                      ) : (
+                        <div className="mono small digest-monitor-events">
+                          {digestMonitor.events
+                            .slice(-200)
+                            .reverse()
+                            .map((ev, idx) => {
+                              const tag = ev.kind.toUpperCase();
+                              const t = (ev.title || "").trim();
+                              const title = t.length > 120 ? `${t.slice(0, 120)}…` : t;
+                              const cls = (ev.errClass || "").trim();
+                              const er = (ev.err || "").trim();
+                              const extra = cls || er ? ` | ${cls}${er ? ` | ${er}` : ""}` : "";
+                              return (
+                                <div key={idx} title={ev.title}>
+                                  [{tag}] {ev.providerName} · {title} · {ev.elapsedMs}ms{extra}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </section>
+                  </div>
                 )}
               </div>
 
@@ -4571,6 +4968,32 @@ export function MainView() {
         {mountedPages.license ? (
           <div style={{ display: page === "license" ? "flex" : "none", flex: 1, minHeight: 0 }}>
             <LicenseView embedded />
+          </div>
+        ) : null}
+        {mountedPages.my ? (
+          <div style={{ display: page === "my" ? "flex" : "none", flex: 1, minHeight: 0 }}>
+            <MyView
+              embedded
+              section={mySection}
+              tutorialId={helpTutorialId}
+              layoutMode={layoutMode}
+              canAdjustLayout={canAdjustLayout}
+              libraryWidth={layoutPrefs.libraryWidth}
+              resultsWidth={layoutPrefs.resultsWidth}
+              layoutPresets={layoutPresets}
+              activeLayoutPresetId={activeLayoutPresetId}
+              layoutDirty={layoutDirty}
+              onSectionChange={setMySection}
+              onTutorialChange={setHelpTutorialId}
+              onEnterLayoutMode={enterLayoutMode}
+              onResetLayout={resetWorkspaceLayout}
+              onApplyLayoutPreset={applyWorkspacePreset}
+              onUpdateLayoutPreset={updateWorkspacePreset}
+              onAddLayoutPreset={addWorkspacePreset}
+              onDeleteLayoutPreset={deleteWorkspacePreset}
+              onSaveCurrentLayoutToPreset={saveCurrentWorkspaceLayoutToPreset}
+              onResetLayoutPresets={resetWorkspacePresets}
+            />
           </div>
         ) : null}
       </div>

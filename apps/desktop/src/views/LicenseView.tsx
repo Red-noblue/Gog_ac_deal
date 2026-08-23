@@ -42,7 +42,7 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
   const [localTicket, setLocalTicket] = useState(() => loadLocalTicketStatus());
   const [slots, setSlots] = useState<LicenseSlotsResponse | null>(null);
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfoResponse | null>(null);
-  const [claimProvider, setClaimProvider] = useState("manual");
+  const [claimProvider, setClaimProvider] = useState("");
   const [claimOrderId, setClaimOrderId] = useState("");
   const [claimEmail, setClaimEmail] = useState("");
   const [proTestResult, setProTestResult] = useState("");
@@ -73,6 +73,18 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
     const raw = (paymentInfo as any)?.products;
     return Array.isArray(raw) ? (raw as any[]) : [];
   }, [paymentInfo]);
+
+  const providerOptions = useMemo(() => {
+    const ids = Array.isArray(paymentInfo?.providers) ? paymentInfo.providers.map((id) => String(id || "").trim()).filter(Boolean) : [];
+    return Array.from(new Set(ids));
+  }, [paymentInfo]);
+
+  const automaticPaymentProvider = String(paymentInfo?.create?.provider || "").trim();
+
+  const providerLabel = useCallback(
+    (provider: string) => paymentInfo?.providerLabels?.[provider] || provider,
+    [paymentInfo?.providerLabels],
+  );
 
   const entitlementText = useMemo(() => {
     const ent = slots?.entitlement;
@@ -132,6 +144,11 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
     setPayChannel(next);
   }, [paymentInfo, payChannel]);
 
+  useEffect(() => {
+    if (claimProvider && providerOptions.includes(claimProvider)) return;
+    setClaimProvider(providerOptions[0] || "");
+  }, [claimProvider, providerOptions]);
+
   const refresh = useCallback(async () => {
     setBusy(true);
     setErr("");
@@ -156,11 +173,12 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
       healthOk = true;
       setNetStatus("ok");
 
-      // Best-effort: load buy/claim config if backend supports it.
-      licenseApi
-        .paymentInfo(prefs)
-        .then((v) => setPaymentInfo(v))
-        .catch(() => setPaymentInfo(null));
+      // Load the payment capabilities together with the rest of the authorization status.
+      try {
+        setPaymentInfo(await licenseApi.paymentInfo(prefs));
+      } catch {
+        setPaymentInfo(null);
+      }
 
       // Best-effort: refresh JWKS cache so offline ticket verification works.
       refreshJwksCache(prefs)
@@ -305,12 +323,16 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
   }
 
   async function createPayOrder() {
+    if (!automaticPaymentProvider) {
+      setPayErr("后端未提供自动支付渠道，请先配置并刷新授权服务");
+      return;
+    }
     setPayBusy(true);
     setPayErr("");
     try {
       const email = payEmail.trim();
       const res = await licenseApi.paymentCreate(prefs, {
-        provider: "xunhu",
+        provider: automaticPaymentProvider,
         channel: payChannel,
         productId: payProductId,
         email: email || undefined,
@@ -483,6 +505,11 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
     refreshRef.current = refresh;
   }, [refresh]);
   useEffect(() => {
+    // Payment capabilities are public and should be visible even before a license key is entered.
+    licenseApi
+      .paymentInfo(prefs)
+      .then((v) => setPaymentInfo(v))
+      .catch(() => setPaymentInfo(null));
     // Best-effort auto refresh when window opens (only if licenseKey is set).
     // NOTE: Do NOT auto refresh on every prefs edit (baseUrl typing), otherwise UI may feel "locked".
     if (!licenseKey.trim()) return;
@@ -499,6 +526,10 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
     try {
       saveLicensePrefs(prefs);
       saveLicenseKey(licenseKey);
+      licenseApi
+        .paymentInfo(prefs)
+        .then((v) => setPaymentInfo(v))
+        .catch(() => setPaymentInfo(null));
       setStatus("已保存");
     } catch (e) {
       setErr(asErrorMessage(e));
@@ -575,7 +606,7 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
   }, [embedded]);
 
   return (
-    <div className={embedded ? "app app-embedded license-only" : "app license-only"}>
+    <div className={embedded ? "app app-embedded license-only license-settings-page" : "app license-only license-settings-page"}>
       <header className="topbar">
         <div className="topbar-title">授权</div>
         <div className="topbar-search">
@@ -669,6 +700,7 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
           <div className="small">
             推荐：直接在应用内生成二维码 → 扫码付款 → 自动领取 Key（无需手填 orderId）。
           </div>
+          <div className="small">自动支付渠道：{automaticPaymentProvider ? providerLabel(automaticPaymentProvider) : "后端未提供"}</div>
 
           <div className="row">
             <select
@@ -717,7 +749,7 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
               autoCorrect="off"
               disabled={busy || payBusy}
             />
-            <button className="btn-secondary" disabled={busy || payBusy} onClick={() => void createPayOrder()}>
+            <button className="btn-secondary" disabled={busy || payBusy || !automaticPaymentProvider} onClick={() => void createPayOrder()}>
               生成二维码
             </button>
           </div>
@@ -774,10 +806,6 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
                   />
                   <div className="small" style={{ maxWidth: 520 }}>
                     请用 {payChannel === "alipay" ? "支付宝" : "微信"} 扫码支付。支付完成后会自动领取并保存 License Key。
-                    <div style={{ height: 8 }} />
-                    <div className="fine mono" style={{ wordBreak: "break-all" }}>
-                      {payOrder.pay?.qr || "-"}
-                    </div>
                   </div>
                 </div>
               ) : (
@@ -788,48 +816,48 @@ export function LicenseView(props: { embedded?: boolean } = {}) {
             </div>
           ) : null}
 
-          <div style={{ height: 14 }} />
-          <div className="small">高级/调试：</div>
-          <div className="small">buyUrl：{paymentInfo?.buyUrl || "-"}</div>
-          <div className="row">
-            <button className="btn-secondary" disabled={busy} onClick={() => void openBuyUrl()}>
-              打开购买页
-            </button>
-          </div>
-          <div className="row">
-            <input
-              value={claimProvider}
-              onChange={(e) => setClaimProvider(e.currentTarget.value)}
-              placeholder="provider（例如 xunhu / manual）"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              disabled={busy}
-            />
-            <input
-              value={claimOrderId}
-              onChange={(e) => setClaimOrderId(e.currentTarget.value)}
-              placeholder="orderId（付款成功后的订单号/Session ID）"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              disabled={busy}
-            />
-          </div>
-          <div className="row">
-            <input
-              value={claimEmail}
-              onChange={(e) => setClaimEmail(e.currentTarget.value)}
-              placeholder="email（如后端要求校验，可填写）"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              disabled={busy}
-            />
-            <button className="btn-secondary" disabled={busy} onClick={() => void claimLicenseKey()}>
-              领取并保存
-            </button>
-          </div>
+          <details className="payment-advanced">
+            <summary>高级 / 调试：人工订单、旧支付链接和异常领取</summary>
+            <div className="small">自动支付优先使用上方二维码流程。这里的 provider 只能从后端支持列表中选择。</div>
+            <div className="small">buyUrl：{paymentInfo?.buyUrl || "未配置"}</div>
+            <div className="row">
+              <button className="btn-secondary" disabled={busy || !paymentInfo?.buyUrl} onClick={() => void openBuyUrl()}>
+                打开购买页
+              </button>
+            </div>
+            <div className="row payment-provider-row">
+              <select value={claimProvider} onChange={(e) => setClaimProvider(e.currentTarget.value)} disabled={busy || !providerOptions.length} title="选择订单提供方">
+                {providerOptions.length ? providerOptions.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {providerLabel(provider)}
+                  </option>
+                )) : <option value="">后端未返回渠道</option>}
+              </select>
+            </div>
+            <div className="row">
+              <input
+                value={claimOrderId}
+                onChange={(e) => setClaimOrderId(e.currentTarget.value)}
+                placeholder="orderId（付款成功后的订单号/Session ID）"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                disabled={busy}
+              />
+              <input
+                value={claimEmail}
+                onChange={(e) => setClaimEmail(e.currentTarget.value)}
+                placeholder="email（如后端要求校验，可填写）"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                disabled={busy}
+              />
+              <button className="btn-secondary" disabled={busy || !claimProvider || !claimOrderId.trim()} onClick={() => void claimLicenseKey()}>
+                领取并保存
+              </button>
+            </div>
+          </details>
         </section>
 
         <section className="panel">

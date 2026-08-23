@@ -1,37 +1,139 @@
-data/
-*.sqlite3
-*.sqlite
-gemini-public-links.*.json
-gemini-public-links.*.csv
+# 公开仓库 .gitignore 配置版本
+#
+# 使用方式：
+# - 当项目需要切换为“公开仓库规则”时，将本文件内容复制到项目根目录 .gitignore。
+# - 本文件是笔记版配置，注释较多；因为 Git 会忽略以 # 开头的注释行，所以它仍然可以直接作为 .gitignore 使用。
+#
+# 维护约束：
+# - 未经用户明确允许，禁止修改项目中的 .gitignore 相关文件。
+# - 这里的“.gitignore 相关文件”包括根目录 .gitignore、gitignore.private.txt、gitignore.public.txt，以及未来新增的同类模板。
+# - 公开仓库规则的错误影响更大：过松会泄露密钥、后台管理、本地数据或私人工具；过严会导致用户端代码缺文件。
+# - 如需调整规则，应先说明影响范围，再由用户确认后执行。
+#
+# 公开目标：
+# - 公开仓库不是一套独立项目，而是私人仓库的“公开子集 / 发布视图”。
+# - 私人仓库 Gog_ac_deal-private 尽量保存完整项目；公开仓库 Gog_ac_deal 只保留可给用户和技术用户查看、构建、体验的部分。
+# - 当前公开范围：用户端 /apps/desktop/，以及必要的 /userscripts/、/scripts/、/docs/、/packages/ 和公开说明类根文件。
+# - 当前不公开：/apps/backend/、/apps/admin/、密钥、数据、0ys-files、个人资料、内部工具、测试现场、AI/Codex 运行现场、第三方 references。
+# - 公开版体积应该明显小于私人版；私人版包含公开版内容，并额外包含后台、管理端、数据、工具和私人开发现场。
+#
+# 设计原则：
+# - 默认拒绝：根目录先忽略全部内容，再只放行明确允许公开的子集。
+# - 嵌套关系：公开仓库是私人仓库的子集，不额外发明第二套业务系统。
+# - 最小公开面：公开仓库只包含用户端、用户脚本、公开文档、公开包和必要辅助脚本。
+# - 敏感优先：即使敏感文件出现在已放行目录里，也继续忽略。
+# - 可重建产物不公开：依赖、构建输出、缓存、临时文件、Tauri target/schema 不进入公开仓库。
+# - 私人模板不随公开仓库发布：gitignore.private.txt 是私人备份策略说明，不应出现在公开仓库。
+#
+# Git 使用提醒：
+# - .gitignore 只能阻止“未跟踪文件”被新增跟踪，不能自动移除已经被 Git 跟踪过的后台、管理端或密钥文件。
+# - 公开分支/公开远程第一次建立时，需要单独清理公开分支索引，确保只跟踪本模板放行的公开子集。
+# - 日常开发仍以私人完整项目为主；公开仓库只接收整理后的公开子集提交。
 
-# Dependencies / build outputs
+# 根目录默认不公开
+# 这条规则会忽略根目录下所有文件和目录，后面只放行公开仓库需要的最小集合。
+/*
+
+# 公开仓库需要保留 Git 忽略规则本身
+!/.gitignore
+
+# 公开说明类根文件
+# 这些文件可以作为公开仓库入口；不存在的文件不会产生影响。
+!/README.md
+!/README.en.md
+!/LICENSE
+!/LICENSE.md
+!/NOTICE
+!/NOTICE.md
+
+# 只放行 apps 目录壳，再只放行用户端 desktop。
+# backend/admin 继续被 /apps/* 拦住，不进入公开仓库。
+!/apps/
+/apps/*
+!/apps/desktop/
+!/apps/desktop/**
+
+# 公开用户脚本、辅助脚本、公开文档和共享包。
+# 这些目录仍受后面的敏感文件、依赖目录、构建产物规则约束。
+!/userscripts/
+!/userscripts/**
+!/scripts/
+!/scripts/**
+!/docs/
+!/docs/**
+!/packages/
+!/packages/**
+
+# 依赖、编译缓存与构建产物
+# 这些内容可以通过 npm、Cargo、Tauri、Vite 等工具链重新生成，不进入公开仓库。
 **/node_modules/
 **/dist/
+**/dist-ssr/
 **/target/
+*.tsbuildinfo
+**/__pycache__/
+*.py[cod]
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# 本地开发环境与编辑器状态
+# 根目录 temp/ 只存放临时截图和中间产物；即使未来调整根目录放行范围，也应继续排除。
+# 使用根锚定规则，避免误伤已放行目录中可能具备长期价值的同名目录。
+# 保留 VS Code extensions.json 作为推荐插件信息，其余编辑器状态不公开。
+/temp/
+**/.idea/
+**/.vscode/*
+!**/.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
 .DS_Store
+Thumbs.db
 
-# Private / admin-side apps (do NOT publish in the open-source repo)
-apps/admin/
-apps/backend/
-apps/site/
-scripts/ops/
-docs/projects/admin/
-docs/temp/
-docs/work/使用文档/小白教程/管理员使用教程/
-docs/work/使用文档/付费授权/
-docs/work/堆栈/待办列表/0205-1-管理员测试/
-docs/work/堆栈/
-docs/work/网站申请/
+# Tauri 自动生成 schema
+# 这些 schema 由 Tauri 工具链生成，不作为公开源码维护。
+**/src-tauri/gen/schemas/
 
-# Local secrets (do NOT commit)
-secrets/ai.secrets.local.json
-secrets/*.local.json
-0ys-files/temp/密钥.md
+# 已放行目录内仍禁止公开的敏感和本地私有配置
+# 公开仓库不应包含真实环境变量、密钥、证书、签名文件、token 或本地覆盖配置。
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.sample
+**/*.local
+**/*.local.*
+**/secrets/
+**/secret/
+**/keys/
+**/tokens/
+**/credentials/
+**/*secret*
+**/*secrets*
+**/*credential*
+**/*credentials*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
 
-# Cloudflare Workers local dev secrets/state
-apps/backend/.dev.vars
-apps/backend/.wrangler/
+# desktop 内部开发、烟测、基准、比较或 spike 入口
+# 这些 Rust bin 入口通常用于内部验证，不属于面向用户的桌面端消费型代码。
+/apps/desktop/src-tauri/src/bin/*_smoke.rs
+/apps/desktop/src-tauri/src/bin/*_spike.rs
+/apps/desktop/src-tauri/src/bin/*_benchmark.rs
+/apps/desktop/src-tauri/src/bin/*_compare.rs
+/apps/desktop/src-tauri/src/bin/agent_demo.rs
 
-# Local files (personal / temp; may contain secrets/tokens; keep out of VCS)
-0ys-files/
-references/
+# 私人仓库模板和公开模板本身默认不公开
+# 公开仓库实际只需要复制后的 .gitignore，不需要发布这些本地管理模板。
+/gitignore.private.txt
+/gitignore.public.txt

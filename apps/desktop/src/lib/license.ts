@@ -54,6 +54,7 @@ export type LicenseCheckinResponse = {
 export type PaymentInfoResponse = {
   buyUrl: string | null;
   providers?: string[];
+  providerLabels?: Record<string, string>;
   xunhu?: { channels: string[] };
   products?: Array<{
     id: string;
@@ -62,7 +63,7 @@ export type PaymentInfoResponse = {
     currency: string;
     periodDays: number | null;
   }>;
-  create?: { path: string; requiredFields: string[] };
+  create?: { provider?: string | null; path: string; requiredFields: string[] };
   order?: { path: string; requiredFields: string[] };
   claim: { path: string; requiredFields: string[] };
 };
